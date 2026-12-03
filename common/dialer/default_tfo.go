@@ -18,8 +18,8 @@ func checkTFOInterfaceOptions(strategy *C.NetworkStrategy, interfaceType, fallba
 	return nil
 }
 
-func (d *DefaultDialer) dialTFOInterface(ctx context.Context, network string, address M.Socksaddr, strategy *C.NetworkStrategy, interfaceType, fallbackInterfaceType []C.InterfaceType) (net.Conn, error) {
-	if err := checkTFOInterfaceOptions(strategy, interfaceType, fallbackInterfaceType); err != nil {
+func (d *DefaultDialer) dialTFOInterface(ctx context.Context, network string, address M.Socksaddr, strategy *C.NetworkStrategy) (net.Conn, error) {
+	if err := checkTFOInterfaceOptions(strategy, d.networkType, d.fallbackNetworkType); err != nil {
 		return nil, err
 	}
 	if !address.IsValid() {

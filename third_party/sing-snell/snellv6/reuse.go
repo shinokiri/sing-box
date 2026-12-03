@@ -10,7 +10,6 @@ import (
 	"time"
 
 	snell "github.com/sagernet/sing-snell"
-	"github.com/sagernet/sing-snell/internal/eof"
 	"github.com/sagernet/sing-snell/internal/reuse"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
@@ -825,7 +824,6 @@ type serverReuseSession[U comparable] struct {
 	net.Conn
 	service      *Service
 	multiService *MultiService[U]
-	transport    *eof.TrackingReader
 	reader       reuse.RecordReader
 	writer       reuse.RecordWriter
 }
@@ -901,11 +899,7 @@ func (s *serverReuseSession[U]) Serve(ctx context.Context, source M.Socksaddr, o
 			s.Conn.Close()
 			return requestCtx.Err()
 		}
-		if serverConn.completeErr == nil {
-			err = E.Errors(serverConn.CloseWrite(), serverConn.Close())
-		} else {
-			err = serverConn.Close()
-		}
+		err = serverConn.Close()
 		if err != nil {
 			s.Conn.Close()
 			return err
@@ -970,7 +964,6 @@ type serverReuseConn[U comparable] struct {
 	writeClosed   bool
 	completeOnce  sync.Once
 	completion    chan struct{}
-	completeErr   error
 }
 
 func (c *serverReuseConn[U]) writeResponse(payload []byte) error {
@@ -1043,24 +1036,20 @@ func (c *serverReuseConn[U]) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	n, err := c.session.reader.Read(p)
-	return n, c.readError(err)
+	if errors.Is(err, io.EOF) {
+		c.readClosed.Store(true)
+	}
+	return n, err
 }
 
 func (c *serverReuseConn[U]) ReadBuffer(buffer *buf.Buffer) error {
 	if c.readClosed.Load() {
 		return io.EOF
 	}
-	return c.readError(c.session.reader.ReadBuffer(buffer))
-}
-
-func (c *serverReuseConn[U]) readError(err error) error {
-	if !errors.Is(err, io.EOF) {
-		return err
+	err := c.session.reader.ReadBuffer(buffer)
+	if errors.Is(err, io.EOF) {
+		c.readClosed.Store(true)
 	}
-	if c.session.transport.Reached() {
-		return io.ErrUnexpectedEOF
-	}
-	c.readClosed.Store(true)
 	return err
 }
 
@@ -1169,7 +1158,7 @@ func (c *serverReuseConn[U]) abortWithErrorLocked(code byte, message string) err
 func (c *serverReuseConn[U]) HandshakeFailure(err error) error {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.writeClosed || c.replyWritten || c.session.transport.Reached() {
+	if c.writeClosed || c.replyWritten {
 		return nil
 	}
 	return c.abortWithErrorLocked(reuse.ErrorReply(err))
@@ -1184,23 +1173,14 @@ func (c *serverReuseConn[U]) Close() error {
 			c.closeErr = c.session.Conn.Close()
 			return
 		}
-		// snell-server closes the tunnel without a reply or zero chunk once the reply has been written,
-		// or when the client stream ends without a zero chunk.
-		if !c.writeClosed && (c.replyWritten || c.session.transport.Reached()) {
-			c.writeClosed = true
-			c.aborted.Store(true)
-			c.closeErr = c.session.Conn.Close()
-		} else {
-			c.closeErr = c.closeWriteLocked()
-		}
+		c.closeErr = c.closeWriteLocked()
 		c.access.Unlock()
 	})
 	return c.closeErr
 }
 
-func (c *serverReuseConn[U]) completeLogicalConnection(err error) {
+func (c *serverReuseConn[U]) completeLogicalConnection(error) {
 	c.completeOnce.Do(func() {
-		c.completeErr = err
 		close(c.completion)
 	})
 }
@@ -1214,7 +1194,10 @@ func (c *serverReuseConn[U]) WaitReadBuffer() (*buf.Buffer, error) {
 		return nil, io.EOF
 	}
 	buffer, err := c.session.reader.WaitReadBuffer()
-	return buffer, c.readError(err)
+	if errors.Is(err, io.EOF) {
+		c.readClosed.Store(true)
+	}
+	return buffer, err
 }
 
 func (c *serverReuseConn[U]) FrontHeadroom() int {

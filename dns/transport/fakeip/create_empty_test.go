@@ -37,7 +37,7 @@ func newPersistentFakeIPStore(t testing.TB) (*fakeip.Store, *cachefile.CacheFile
 	return store, cache
 }
 
-func TestFakeIPCreateBeforeFirstFlushAvoidsDatabaseReads(t *testing.T) {
+func TestFakeIPCreateAvoidsDatabaseReads(t *testing.T) {
 	for _, family := range []string{"IPv4", "IPv6"} {
 		t.Run(family, func(t *testing.T) {
 			store, cache := newPersistentFakeIPStore(t)
@@ -51,7 +51,7 @@ func TestFakeIPCreateBeforeFirstFlushAvoidsDatabaseReads(t *testing.T) {
 				t.Fatalf("%s allocation returned %v", family, address)
 			}
 			if count := cache.DB.Stats().TxN - transactions; count != 0 {
-				t.Fatalf("new allocation before first flush used %d read transactions", count)
+				t.Fatalf("new allocation used %d read transactions", count)
 			}
 			if owner, found := store.Lookup(address); !found || owner != "new.example" {
 				t.Fatalf("new address has wrong owner: %q %v", owner, found)
@@ -60,12 +60,12 @@ func TestFakeIPCreateBeforeFirstFlushAvoidsDatabaseReads(t *testing.T) {
 	}
 }
 
-// Use -benchtime=4096x to stay below the buffer threshold and address capacity.
-func BenchmarkFakeIPCreateBeforeFirstFlush(b *testing.B) {
+// Use a fixed count to stay within the address range.
+func BenchmarkFakeIPCreatePersistent(b *testing.B) {
 	for _, family := range []string{"IPv4", "IPv6"} {
 		b.Run(family, func(b *testing.B) {
 			if b.N > 8192 {
-				b.Skip("Use -benchtime=4096x to measure allocation before the first flush")
+				b.Skip("Use -benchtime=4096x to measure persistent allocations")
 			}
 			store, cache := newPersistentFakeIPStore(b)
 			domains := make([]string, b.N)

@@ -1,6 +1,6 @@
 # Local sing-mux patch
 
-Source: `github.com/sagernet/sing-mux` **v0.3.10-0.20261125130604-1dd833b8fc3a**, pinned by sing-box v1.15.0-alpha.14.
+Source: `github.com/sagernet/sing-mux` **v0.3.10-0.20261130041448-9cdc0254e52b**, pinned by sing-box v1.15.0-alpha.14.
 The Go sources, module files, and upstream license are copied unchanged except
 for `h2mux_conn.go` and `h2mux.go`.
 

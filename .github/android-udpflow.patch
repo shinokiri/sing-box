@@ -1,5 +1,5 @@
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
-index d90e2c7..53f3226 100644
+index d90e2c712d83ed6a4c048d2b8a57b9195ce5df39..53f32261f0a0d9878c152bf4de82bd65919e3ada 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
 @@ -3,6 +3,7 @@ package io.nekohasekai.sfa.vendor
@@ -35,7 +35,7 @@ index d90e2c7..53f3226 100644
 +internal fun cachedApkForUrl(file: File?, cachedUrl: String, requestedUrl: String): File? =
 +    file?.takeIf { cachedUrl == requestedUrl && it.isFile && it.length() > 0 }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
-index a302977..48a4201 100644
+index a3029779f7d65378ba88202b3918666c5b9406d1..48a4201d44f01a82338cae7ac712807e4cb196ab 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
 @@ -1,6 +1,5 @@
@@ -174,7 +174,7 @@ index a302977..48a4201 100644
 +    return selected
  }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
-index 059458d..0b2ea8f 100644
+index 059458d1745767f2a0795190265559f98206c054..0b2ea8f90a5d3f70c499e5d500c334db60d0c5c3 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
 @@ -11,10 +11,8 @@ import androidx.work.PeriodicWorkRequestBuilder
@@ -205,7 +205,7 @@ index 059458d..0b2ea8f 100644
              if (updateInfo == null) {
                  Log.d(TAG, "No update available")
 diff --git a/app/src/main/java/io/nekohasekai/sfa/Application.kt b/app/src/main/java/io/nekohasekai/sfa/Application.kt
-index a02aac1..4987abc 100644
+index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6fedddeb0 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/Application.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/Application.kt
 @@ -25,8 +25,10 @@ import io.nekohasekai.sfa.database.Settings
@@ -269,7 +269,7 @@ index a02aac1..4987abc 100644
          workingDir?.let { return it }
          val dir = getExternalFilesDir(null) ?: return null
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
-index 11174c0..d1d956d 100644
+index 11174c063ec398d86372b2c6f6401443b0acc46f..d1d956d13fe3c03aafd364d6e1d903880722ebfd 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
 @@ -325,6 +325,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
@@ -315,7 +315,7 @@ index 11174c0..d1d956d 100644
          return Service.START_NOT_STICKY
      }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/DefaultNetworkMonitor.kt b/app/src/main/java/io/nekohasekai/sfa/bg/DefaultNetworkMonitor.kt
-index 7c23a03..d20d108 100644
+index 7c23a03b12aaf7f058512eed09b797943992e755..d20d10870b4b1f0a0515f5f94f625cf850759eec 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/DefaultNetworkMonitor.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/DefaultNetworkMonitor.kt
 @@ -8,6 +8,7 @@ import java.net.NetworkInterface
@@ -327,7 +327,7 @@ index 7c23a03..d20d108 100644
      private var listener: InterfaceUpdateListener? = null
  
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-index efa48cf..fddf702 100644
+index 7605684893543096def835d55584154a2688ed7e..73ea8b325a504220c9af251f816b9b8986560739 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 @@ -98,7 +98,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
@@ -354,7 +354,7 @@ index efa48cf..fddf702 100644
              val networkInterface =
                  networkInterfaces.find { it.name == boxInterface.name } ?: continue
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt b/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
-index c869065..82f9772 100644
+index c86906503de48a6a6bc0c77ad09f74796349be1e..82f97725198053ddd923dee7a0d3dec9acccd92d 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
 @@ -15,6 +15,9 @@ data class Group(
@@ -399,7 +399,7 @@ index c869065..82f9772 100644
  
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt b/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt
 new file mode 100644
-index 0000000..ae5e9b6
+index 0000000000000000000000000000000000000000..ae5e9b628def9db4ae1539799aa2289aad025b99
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt
 @@ -0,0 +1,53 @@
@@ -457,7 +457,7 @@ index 0000000..ae5e9b6
 +    }
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
-index 38a7bac..ebb3087 100644
+index ee8d54d65a2b393c5fba1c2cc92ec80656473c96..dd0b907c1393cc82b2e4f0a30d4b3d882b867f21 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
 @@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
@@ -469,7 +469,7 @@ index 38a7bac..ebb3087 100644
  import io.nekohasekai.sfa.compat.LazyColumnCompat
  import io.nekohasekai.sfa.compat.rememberOverscrollEffectCompat
  import io.nekohasekai.sfa.compose.component.SnackbarHost
-@@ -222,6 +224,9 @@ private fun GroupsCardContent(
+@@ -221,6 +223,9 @@ private fun GroupsCardContent(
      val scaffoldPadding = if (asSheet) PaddingValues(0.dp) else LocalScaffoldPadding.current
      val overscrollEffect = if (asSheet) null else rememberOverscrollEffectCompat()
      val palette = rememberUrlTestPalette()
@@ -479,7 +479,7 @@ index 38a7bac..ebb3087 100644
  
      LazyColumnCompat(
          modifier =
-@@ -261,13 +266,13 @@ private fun GroupsCardContent(
+@@ -260,13 +265,13 @@ private fun GroupsCardContent(
              }
  
              else -> {
@@ -495,7 +495,7 @@ index 38a7bac..ebb3087 100644
                              onToggleExpanded = { onToggleExpanded(group.tag) },
                              onUrlTest = { onUrlTest(group.tag) },
                              modifier = headerModifier,
-@@ -478,7 +483,7 @@ private fun GroupDotsGrid(
+@@ -477,7 +482,7 @@ private fun GroupDotsGrid(
                      val x = (index % columns) * (dotSizePx + dotSpacingPx)
                      val y = (index / columns) * (dotSizePx + dotSpacingPx)
                      drawRoundRect(
@@ -504,7 +504,7 @@ index 38a7bac..ebb3087 100644
                          topLeft = Offset(x, y),
                          size = Size(dotSizePx, dotSizePx),
                          cornerRadius = cornerRadius,
-@@ -609,16 +614,29 @@ private fun ProxyChip(
+@@ -608,12 +613,25 @@ private fun ProxyChip(
                          overflow = TextOverflow.Ellipsis,
                          modifier = Modifier.weight(1f),
                      )
@@ -528,17 +528,12 @@ index 38a7bac..ebb3087 100644
 +                            text = statusText,
                              style = MaterialTheme.typography.labelSmall,
                              fontWeight = FontWeight.SemiBold,
-                             color =
-                             if (isSelected) {
--                                palette.forDelay(item.urlTestDelay).ensureContrast(MaterialTheme.colorScheme.primaryContainer)
-+                                statusColor.ensureContrast(MaterialTheme.colorScheme.primaryContainer)
-                             } else {
--                                palette.forDelay(item.urlTestDelay)
-+                                statusColor
-                             },
+-                            color = palette.forDelay(item.urlTestDelay),
++                            color = statusColor,
                          )
                      }
-@@ -632,6 +650,7 @@ private fun ProxyChip(
+                 }
+@@ -626,6 +644,7 @@ private fun ProxyChip(
              ) {
                  DropdownMenuItem(
                      text = { Text(stringResource(R.string.url_test)) },
@@ -547,7 +542,7 @@ index 38a7bac..ebb3087 100644
                          Icon(
                              Icons.Default.Speed,
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
-index 214bfa5..c0403ef 100644
+index 214bfa561b3c79d109bed15926b904216045ce72..c0403ef934f7cc827e97463dfd8e828ebe599c2b 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
 @@ -7,6 +7,8 @@ import io.nekohasekai.sfa.compose.base.ScreenEvent
@@ -645,7 +640,7 @@ index 214bfa5..c0403ef 100644
                          isLoading = false,
                      )
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
-index a8ec04b..823f42b 100644
+index a8ec04b16d219e1c702f344cbbd37e2fa05304a7..823f42b8313f29d51f48723776fa82386169ed11 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
 @@ -801,7 +801,7 @@ fun AppSettingsScreen(
@@ -658,7 +653,7 @@ index a8ec04b..823f42b 100644
                      run {
                          var count = 0
 diff --git a/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt b/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
-index 836d0e5..1b9abae 100644
+index 836d0e551c68769f40a54b87280e9ab0502157b6..1b9abaee3cc4ed5b58b481f65de19cfc95d52290 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
 @@ -64,5 +64,6 @@ object SettingsKey {
@@ -669,7 +664,7 @@ index 836d0e5..1b9abae 100644
      const val LAST_SHOWN_UPDATE_VERSION = "last_shown_update_version"
  }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
-index ea01530..1099ae0 100644
+index ea01530bd1ecdadd80747b4bfb93fb91b969bb41..1099ae0278dae019645bfbd093deeeb41df11b44 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
 @@ -42,8 +42,8 @@ object Settings {
@@ -692,7 +687,7 @@ index ea01530..1099ae0 100644
  
      fun serviceClass(): Class<*> = when (serviceMode) {
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
-index 19ba94e..907f41d 100644
+index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..907f41d9d9de4a7bc8b5df3ff0a7eb22784e6fed 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
 @@ -80,14 +80,16 @@ object UpdateState {
@@ -715,7 +710,7 @@ index 19ba94e..907f41d 100644
  }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt b/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt
 new file mode 100644
-index 0000000..4b78183
+index 0000000000000000000000000000000000000000..4b78183e9e7eaa4226c6a52c1794fbf3900fc535
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt
 @@ -0,0 +1,16 @@
@@ -737,7 +732,7 @@ index 0000000..4b78183
 +}
 diff --git a/app/src/main/res/values-zh-rCN/url_test_progress.xml b/app/src/main/res/values-zh-rCN/url_test_progress.xml
 new file mode 100644
-index 0000000..a6a69d2
+index 0000000000000000000000000000000000000000..a6a69d2d91ab1ddf01b0805c573c2de42c2b1b26
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rCN/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -750,7 +745,7 @@ index 0000000..a6a69d2
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/url_test_progress.xml b/app/src/main/res/values-zh-rTW/url_test_progress.xml
 new file mode 100644
-index 0000000..da2dc61
+index 0000000000000000000000000000000000000000..da2dc6148d9ee803c81c054d75eabfa03648545e
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rTW/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -763,7 +758,7 @@ index 0000000..da2dc61
 +</resources>
 diff --git a/app/src/main/res/values/url_test_progress.xml b/app/src/main/res/values/url_test_progress.xml
 new file mode 100644
-index 0000000..c08ad1b
+index 0000000000000000000000000000000000000000..c08ad1bd40d05a726e6b5563fff3510a413c1537
 --- /dev/null
 +++ b/app/src/main/res/values/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -775,7 +770,7 @@ index 0000000..c08ad1b
 +    <string name="url_test_canceled">Canceled</string>
 +</resources>
 diff --git a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
-index fa39ea9..886b17c 100644
+index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de377c0aeb 100644
 --- a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
 +++ b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
 @@ -6,7 +6,6 @@ import android.net.Uri

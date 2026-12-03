@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"github.com/sagernet/bbolt"
-	"github.com/sagernet/sing/common/logger"
 )
 
 func TestPutFakeIPRollbackPreservesMappings(t *testing.T) {
 	cache := newFakeIPTestCache(t)
 	addresses := []netip.Addr{netip.MustParseAddr("198.18.0.21"), netip.MustParseAddr("fc00::21")}
 	for _, address := range addresses {
-		cache.FakeIPStoreAsync(address, "old.example", logger.NOP())
+		storeFakeIP(t, cache, address, "old.example")
 	}
 	cache.Flush()
 	abort := errors.New("abort fakeip migration")
@@ -32,6 +31,7 @@ func TestPutFakeIPRollbackPreservesMappings(t *testing.T) {
 	if !errors.Is(err, abort) {
 		t.Fatal(err)
 	}
+	checkFakeIPDiskIndex(t, cache)
 	for _, address := range addresses {
 		if got, found := cache.FakeIPLoadDomain("old.example", address.Is6()); !found || got != address {
 			t.Fatalf("rollback changed forward mapping: %v %v", got, found)
@@ -49,7 +49,7 @@ func TestPutFakeIPRollbackPreservesMappings(t *testing.T) {
 }
 
 // Measure mapping writes separately from transaction setup and filesystem sync.
-// The flush benchmarks below include the actual commit and its default sync.
+// The batch benchmarks below include the actual commit and its default sync.
 func BenchmarkFakeIPWriteTransaction(b *testing.B) {
 	cache := newFakeIPTestCache(b)
 	addresses, domains := fakeIPFlushInputs(256)
@@ -98,75 +98,60 @@ func fakeIPFlushInputs(count int) ([]netip.Addr, [2][]string) {
 	return addresses, domains
 }
 
-func BenchmarkFakeIPFlush(b *testing.B) {
+func benchmarkFakeIPBatch(b *testing.B, fresh bool) {
 	for _, count := range []int{1, 256, 4096} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
 			cache := newFakeIPTestCache(b)
-			cache.bufferSize = 1 << 30
 			addresses, domains := fakeIPFlushInputs(count)
 			b.ReportAllocs()
-			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
-				for j, address := range addresses {
-					cache.FakeIPStoreAsync(address, domains[i&1][j], logger.NOP())
+				if fresh {
+					if err := cache.FakeIPReset(); err != nil {
+						b.Fatal(err)
+					}
 				}
 				b.StartTimer()
-				cache.Flush()
-			}
-			b.StopTimer()
-			for j, address := range addresses {
-				want := domains[(b.N-1)&1][j]
-				if got, found := cache.FakeIPLoad(address); !found || got != want {
-					b.Fatalf("flush lost %v: %q %v", address, got, found)
-				}
-			}
-		})
-	}
-}
-
-func BenchmarkFakeIPFlushFresh(b *testing.B) {
-	for _, count := range []int{1, 256, 4096} {
-		b.Run(fmt.Sprint(count), func(b *testing.B) {
-			cache := newFakeIPTestCache(b)
-			cache.bufferSize = 1 << 30
-			addresses, domains := fakeIPFlushInputs(count)
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				b.StopTimer()
-				if err := cache.FakeIPReset(); err != nil {
+				err := cache.DB.Update(func(tx *bbolt.Tx) error {
+					for j, address := range addresses {
+						if err := putFakeIP(tx, address, domains[i&1][j]); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				if err != nil {
 					b.Fatal(err)
 				}
-				for j, address := range addresses {
-					cache.FakeIPStoreAsync(address, domains[0][j], logger.NOP())
-				}
-				b.StartTimer()
-				cache.Flush()
 			}
 			b.StopTimer()
+			if err := cache.loadFakeIP(cache.DB); err != nil {
+				b.Fatal(err)
+			}
 			for j, address := range addresses {
-				if got, found := cache.FakeIPLoadDomain(domains[0][j], address.Is6()); !found || got != address {
-					b.Fatal("fresh flush lost forward mapping")
+				if owner, ok := cache.FakeIPLoad(address); !ok || owner != domains[(b.N-1)&1][j] {
+					b.Fatal("committed batch lost mapping")
 				}
 			}
 		})
 	}
 }
 
-func TestFakeIPFlushLargeBatchMoves(t *testing.T) {
+func BenchmarkFakeIPBatchCommit(b *testing.B)      { benchmarkFakeIPBatch(b, false) }
+func BenchmarkFakeIPBatchCommitFresh(b *testing.B) { benchmarkFakeIPBatch(b, true) }
+
+func TestFakeIPLargeMigration(t *testing.T) {
 	cache := newFakeIPTestCache(t)
-	cache.bufferSize = 1 << 30
 	addresses, domains := fakeIPMigrationInputs()
 	for i, address := range addresses {
-		cache.FakeIPStoreAsync(address, domains[i], logger.NOP())
+		storeFakeIP(t, cache, address, domains[i])
 	}
 	cache.Flush()
 	moved := make([]netip.Addr, len(addresses))
 	for i, address := range addresses {
 		moved[i] = address.Next()
-		cache.FakeIPStoreAsync(moved[i], domains[i], logger.NOP())
-		cache.FakeIPStoreAsync(address, "replacement-"+domains[i], logger.NOP())
+		storeFakeIP(t, cache, moved[i], domains[i])
+		storeFakeIP(t, cache, address, "replacement-"+domains[i])
 	}
 	cache.Flush()
 	for i, address := range addresses {

@@ -151,9 +151,9 @@ jobs:
       - name: Vet all core packages
         # The daemon/libbox debug crash hooks intentionally dereference zero.
         run: go vet -unsafeptr=false -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./...
-      - name: Race tests for FakeIP recovery and buffered writes
+      - name: Race tests for FakeIP durability and DNS cache flushing
         run: go test -race -count=3 ./experimental/cachefile ./dns/transport/fakeip
-      - name: Race tests for FakeIP reset interleavings
+      - name: Race tests for concurrent FakeIP commits, reservation and reset
         run: python3 .github/check_fakeip_interleavings.py --race --count=3
       - name: Test the Go TUN stack against the Linux kernel
         run: |
@@ -173,9 +173,9 @@ jobs:
           go test -run '^$' -bench '^BenchmarkFakeIPMixed$' -benchmem -cpu=4 ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
           go test -run '^$' -bench '^BenchmarkFakeIPAdmin$' -benchtime=20x -benchmem ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
           go test -run '^$' -bench '^BenchmarkFakeIPMiss$' -benchmem ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
-          go test -run '^$' -bench '^BenchmarkFakeIPCreateBeforeFirstFlush$' -benchtime=4096x -benchmem -cpu=1 ./dns/transport/fakeip | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
+          go test -run '^$' -bench '^BenchmarkFakeIPCreatePersistent$' -benchtime=4096x -benchmem -cpu=1 ./dns/transport/fakeip | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
           go test -run '^$' -bench '^BenchmarkFakeIPWriteTransaction$' -benchtime=250ms -benchmem -cpu=1 ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
-          go test -run '^$' -bench '^BenchmarkFakeIPFlush(Fresh)?$' -benchtime=15x -benchmem -cpu=1 ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
+          go test -run '^$' -bench '^BenchmarkFakeIPBatchCommit(Fresh)?$' -benchtime=15x -benchmem -cpu=1 ./experimental/cachefile | tee -a "$RUNNER_TEMP/udpflow-bench.txt"
           {
             echo '```text'
             cat "$RUNNER_TEMP/udpflow-bench.txt"

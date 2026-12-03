@@ -111,3 +111,26 @@ func TestConnPoolResetCancelsPendingDial(t *testing.T) {
 		})
 	}
 }
+func TestConnPoolCloseIdleKeepsBorrowers(t *testing.T) {
+	pool := newContextTestPool(ConnPoolSingle)
+	defer pool.Close()
+	dial := func(ctx context.Context) (*poolContextConn, error) { return &poolContextConn{ctx: ctx}, nil }
+	first, lifetime, _, err := pool.AcquireShared(context.Background(), dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, _, err := pool.AcquireShared(context.Background(), dial)
+	if err != nil || first != second {
+		t.Fatalf("second acquire: %p %v", second, err)
+	}
+	pool.Release(first, true)
+	pool.CloseIdle()
+	if second.closed.Load() || second.ctx.Err() != nil || lifetime.Err() != nil {
+		t.Fatal("closed or canceled a borrowed connection")
+	}
+	pool.Release(second, true)
+	pool.CloseIdle()
+	if !second.closed.Load() || second.ctx.Err() == nil || lifetime.Err() == nil {
+		t.Fatal("idle connection or its contexts survived eviction")
+	}
+}
