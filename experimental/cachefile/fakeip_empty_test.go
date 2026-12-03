@@ -33,7 +33,7 @@ func TestFakeIPKnownEmptyAfterReset(t *testing.T) {
 			if count := cache.DB.Stats().TxN - transactions; count != 0 {
 				t.Fatalf("known-empty lookups used %d read transactions", count)
 			}
-			cache.FakeIPStoreAsync(address, "new.example", logger.NOP())
+			storeFakeIP(t, cache, address, "new.example")
 			for _, layer := range []string{"pending", "disk"} {
 				if layer == "disk" {
 					cache.Flush()
@@ -54,7 +54,9 @@ func TestFakeIPKnownEmptyAfterMetadataFlush(t *testing.T) {
 	if err := cache.FakeIPReset(); err != nil {
 		t.Fatal(err)
 	}
-	cache.queueFakeIPMetadata(&adapter.FakeIPMetadata{Inet4Range: netip.MustParsePrefix("198.18.0.0/15"), Inet4Current: netip.MustParseAddr("198.18.0.21")})
+	if err := cache.FakeIPSaveMetadata(&adapter.FakeIPMetadata{Inet4Range: netip.MustParsePrefix("198.18.0.0/15"), Inet4Current: netip.MustParseAddr("198.18.0.21")}); err != nil {
+		t.Fatal(err)
+	}
 	cache.Flush()
 	transactions := cache.DB.Stats().TxN
 	if _, found := cache.FakeIPLoadDomain("absent.example", false); found {

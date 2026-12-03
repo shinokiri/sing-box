@@ -7,8 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/sagernet/sing/common/logger"
 )
 
 func TestFakeIPMappingConsistency(t *testing.T) {
@@ -28,7 +26,12 @@ func TestFakeIPMappingConsistency(t *testing.T) {
 			for operation := range 128 {
 				address := addresses[random.Intn(len(addresses))]
 				domain := domains[random.Intn(len(domains))]
-				cache.FakeIPStoreAsync(address, domain, logger.NOP())
+				storeFakeIP(t, cache, address, domain)
+				for other, owner := range owners {
+					if other != address && owner == domain {
+						delete(owners, other)
+					}
+				}
 				owners[address] = domain
 				if operation%7 == 0 {
 					cache.Flush()
@@ -44,7 +47,7 @@ func TestFakeIPMappingConsistency(t *testing.T) {
 					}
 				}
 			}
-			cache.Flush()
+			checkFakeIPDiskIndex(t, cache)
 			for _, domain := range domains {
 				if got, found := cache.FakeIPLoadDomain(domain, addresses[0].Is6()); found && owners[got] != domain {
 					t.Fatalf("persisted mapping %s -> %v belongs to %s", domain, got, owners[got])
@@ -54,7 +57,7 @@ func TestFakeIPMappingConsistency(t *testing.T) {
 	}
 }
 
-func TestFakeIPLookupsAcrossFlush(t *testing.T) {
+func TestFakeIPLookupsDuringCommits(t *testing.T) {
 	cache := newFakeIPTestCache(t)
 	const entries = 32
 	addresses := make([]netip.Addr, entries)
@@ -65,16 +68,16 @@ func TestFakeIPLookupsAcrossFlush(t *testing.T) {
 		addresses[index] = address
 		oldDomains[index] = fmt.Sprintf("old-%d.example", index)
 		newDomains[index] = fmt.Sprintf("new-%d.example", index)
-		cache.FakeIPStoreAsync(address, oldDomains[index], logger.NOP())
+		storeFakeIP(t, cache, address, oldDomains[index])
 		address = address.Next()
 	}
 	cache.Flush()
 	for index, address := range addresses {
-		cache.FakeIPStoreAsync(address, newDomains[index], logger.NOP())
+		storeFakeIP(t, cache, address, newDomains[index])
 	}
-	// All old assignments are invalid before any reader or flush starts.
+	// All old assignments are invalid before any concurrent reader or writer starts.
 	if got, found := cache.FakeIPLoadDomain(oldDomains[0], false); found {
-		t.Errorf("old assignment is still visible before flush: %v", got)
+		t.Errorf("old assignment is still visible before concurrent writes: %v", got)
 	}
 	start := make(chan struct{})
 	var workers sync.WaitGroup
@@ -86,11 +89,11 @@ func TestFakeIPLookupsAcrossFlush(t *testing.T) {
 			for iteration := range 512 {
 				index := (iteration + worker) % entries
 				if got, found := cache.FakeIPLoadDomain(oldDomains[index], false); found {
-					t.Errorf("stale assignment became visible across flush: %s -> %v", oldDomains[index], got)
+					t.Errorf("stale assignment became visible during commits: %s -> %v", oldDomains[index], got)
 					return
 				}
 				if got, found := cache.FakeIPLoadDomain(newDomains[index], false); !found || got != addresses[index] {
-					t.Errorf("new assignment lost across flush: %s -> %v, %v", newDomains[index], got, found)
+					t.Errorf("new assignment lost during commits: %s -> %v, %v", newDomains[index], got, found)
 					return
 				}
 			}
@@ -100,7 +103,12 @@ func TestFakeIPLookupsAcrossFlush(t *testing.T) {
 	go func() {
 		defer workers.Done()
 		<-start
-		cache.Flush()
+		for i := range 32 {
+			if err := cache.FakeIPStore(address, fmt.Sprintf("independent-%d.example", i)); err != nil {
+				t.Error(err)
+				return
+			}
+		}
 	}()
 	close(start)
 	finished := make(chan struct{})
@@ -111,6 +119,6 @@ func TestFakeIPLookupsAcrossFlush(t *testing.T) {
 	select {
 	case <-finished:
 	case <-time.After(5 * time.Second):
-		t.Fatal("lookups and flush did not complete")
+		t.Fatal("lookups and writes did not complete")
 	}
 }

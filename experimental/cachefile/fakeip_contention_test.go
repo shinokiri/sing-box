@@ -2,75 +2,47 @@ package cachefile
 
 import (
 	"fmt"
+
+	"github.com/sagernet/bbolt"
 	"net/netip"
-	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/sagernet/sing/common/logger"
 )
 
-func TestFakeIPBufferedWritesDuringDatabaseWait(t *testing.T) {
+func TestFakeIPReadDuringDatabaseWrite(t *testing.T) {
 	cache := newFakeIPTestCache(t)
 	address := netip.MustParseAddr("198.18.0.2")
-	if err := cache.FakeIPStore(address, "disk.example"); err != nil {
+	storeFakeIP(t, cache, address, "disk.example")
+	blocker, err := cache.DB.Begin(true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Hold database access while a persisted lookup starts. It must not
-	// hold the shared pending lock and stop an unrelated buffered write.
-	cache.dbAccess.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			cache.dbAccess.Unlock()
+	defer blocker.Rollback()
+	done := make(chan error, 1)
+	go func() { done <- cache.FakeIPStore(address, "replacement.example") }()
+	waitFakeIP(t, func() bool {
+		if cache.fakeIPWriter.TryLock() {
+			cache.fakeIPWriter.Unlock()
+			return false
 		}
-	}()
-	reader := make(chan struct{})
-	go func() {
-		defer close(reader)
-		if got, found := cache.FakeIPLoadDomain("disk.example", false); !found || got != address {
-			t.Errorf("read after database resumes: %v, %v", got, found)
-		}
-	}()
-	deadline := time.Now().Add(3 * time.Second)
-	stack := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(stack, true)
-		if strings.Contains(string(stack[:n]), "(*CacheFile).database") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("reader did not enter database access")
-		}
-		time.Sleep(time.Millisecond)
+		return true
+	})
+	if got, found := cache.FakeIPLoadDomain("disk.example", false); !found || got != address {
+		t.Fatalf("blocked writer hid committed mapping: %v %v", got, found)
 	}
-	writer := make(chan struct{})
-	go func() {
-		cache.FakeIPStoreAsync(address.Next(), "pending.example", logger.NOP())
-		close(writer)
-	}()
-	writeBeforeResume := false
-	select {
-	case <-writer:
-		writeBeforeResume = true
-	case <-time.After(time.Second):
+	if _, found := cache.FakeIPLoadDomain("replacement.example", false); found {
+		t.Fatal("uncommitted mapping visible")
 	}
-	cache.dbAccess.Unlock()
-	locked = false
-	for _, done := range []chan struct{}{reader, writer} {
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatal("operation did not finish after database access resumed")
-		}
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
 	}
-	if !writeBeforeResume {
-		t.Error("buffered write waited for unrelated database access")
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
+	checkFakeIPDiskIndex(t, cache)
 }
 
 func BenchmarkFakeIPMixed(b *testing.B) {
@@ -82,10 +54,21 @@ func BenchmarkFakeIPMixed(b *testing.B) {
 	for i := range domains {
 		domains[i] = fmt.Sprintf("read-%d.example", i)
 		addresses[i] = address
-		cache.FakeIPStoreAsync(address, domains[i], logger.NOP())
 		address = address.Next()
 	}
-	cache.Flush()
+	if err := cache.DB.Update(func(tx *bbolt.Tx) error {
+		for i, addr := range addresses {
+			if err := putFakeIP(tx, addr, domains[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	if err := cache.loadFakeIP(cache.DB); err != nil {
+		b.Fatal(err)
+	}
 	writes := make([]string, 64)
 	writeAddresses := make([]netip.Addr, 64)
 	address = netip.MustParseAddr("198.19.0.2")
@@ -96,14 +79,12 @@ func BenchmarkFakeIPMixed(b *testing.B) {
 	}
 	var sequence atomic.Uint64
 	var sampleAccess sync.Mutex
-	var writeSamples, flushSamples []int64
+	var writeSamples []int64
 	b.ReportAllocs()
 	b.ResetTimer()
-	// Four workers via -cpu=4. Each 64th operation queues an unrelated
-	// buffered write; each 1024th operation also performs a real flush.
+	// Each 64th operation commits an unrelated mapping while readers use the index.
 	b.RunParallel(func(pb *testing.PB) {
 		localWrites := make([]int64, 0, 4096)
-		localFlushes := make([]int64, 0, 256)
 		for pb.Next() {
 			op := sequence.Add(1)
 			if op%64 != 0 {
@@ -115,26 +96,18 @@ func BenchmarkFakeIPMixed(b *testing.B) {
 			}
 			i := (op / 64) & 63
 			start := time.Now()
-			cache.FakeIPStoreAsync(writeAddresses[i], writes[i], logger.NOP())
+			storeFakeIP(b, cache, writeAddresses[i], writes[i])
 			localWrites = append(localWrites, time.Since(start).Nanoseconds())
-			if op%1024 == 0 {
-				start = time.Now()
-				cache.Flush()
-				localFlushes = append(localFlushes, time.Since(start).Nanoseconds())
-			}
+
 		}
 		sampleAccess.Lock()
 		writeSamples = append(writeSamples, localWrites...)
-		flushSamples = append(flushSamples, localFlushes...)
 		sampleAccess.Unlock()
 	})
 	b.StopTimer()
-	for name, samples := range map[string][]int64{"write": writeSamples, "flush": flushSamples} {
-		slices.Sort(samples)
-		if len(samples) == 0 {
-			continue
-		}
-		b.ReportMetric(float64(samples[(len(samples)-1)*95/100]), name+"-p95-ns")
-		b.ReportMetric(float64(samples[(len(samples)-1)*99/100]), name+"-p99-ns")
+	slices.Sort(writeSamples)
+	if len(writeSamples) > 0 {
+		b.ReportMetric(float64(writeSamples[(len(writeSamples)-1)*95/100]), "commit-p95-ns")
+		b.ReportMetric(float64(writeSamples[(len(writeSamples)-1)*99/100]), "commit-p99-ns")
 	}
 }

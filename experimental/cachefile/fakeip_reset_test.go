@@ -19,15 +19,17 @@ func TestFakeIPResetPreservesOtherPendingEntries(t *testing.T) {
 			cache.SaveRDRCAsync("dns", "blocked.example.", 28, logger.NOP())
 			count, size := cache.pending.count, cache.pending.size
 			address := netip.MustParseAddr(addressText)
-			cache.FakeIPStoreAsync(address, "fake.example", logger.NOP())
-			cache.queueFakeIPMetadata(&adapter.FakeIPMetadata{})
+			storeFakeIP(t, cache, address, "fake.example")
+			if err := cache.FakeIPSaveMetadata(&adapter.FakeIPMetadata{}); err != nil {
+				t.Fatal(err)
+			}
 			if err := cache.FakeIPReset(); err != nil {
 				t.Fatal(err)
 			}
 			if cache.pending.count != count || cache.pending.size != size {
 				t.Errorf("reset changed unrelated pending accounting: count=%d size=%d; want %d %d", cache.pending.count, cache.pending.size, count, size)
 			}
-			if cache.pending.fakeIPMetadata != nil {
+			if cache.FakeIPMetadata() != nil {
 				t.Error("reset retained FakeIP metadata")
 			}
 			for _, layer := range []string{"pending", "disk"} {
@@ -54,9 +56,11 @@ func TestFakeIPFailedResetPreservesPending(t *testing.T) {
 		t.Run(addressText, func(t *testing.T) {
 			cache := newFakeIPTestCache(t)
 			address := netip.MustParseAddr(addressText)
-			cache.FakeIPStoreAsync(address, "keep.example", logger.NOP())
+			storeFakeIP(t, cache, address, "keep.example")
 			metadata := &adapter.FakeIPMetadata{}
-			cache.queueFakeIPMetadata(metadata)
+			if err := cache.FakeIPSaveMetadata(metadata); err != nil {
+				t.Fatal(err)
+			}
 			count, size := cache.pending.count, cache.pending.size
 			if err := cache.DB.Close(); err != nil {
 				t.Fatal(err)
@@ -70,8 +74,8 @@ func TestFakeIPFailedResetPreservesPending(t *testing.T) {
 			if got, found := cache.FakeIPLoadDomain("keep.example", address.Is6()); !found || got != address {
 				t.Errorf("failed reset discarded pending forward mapping: %v, %v", got, found)
 			}
-			if cache.pending.fakeIPMetadata != metadata || cache.pending.count != count || cache.pending.size != size {
-				t.Error("failed reset changed pending metadata or accounting")
+			if cache.pending.count != count || cache.pending.size != size {
+				t.Error("failed reset changed unrelated pending accounting")
 			}
 		})
 	}

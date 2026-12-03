@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -43,8 +42,8 @@ func newH2MuxServer(conn net.Conn) *h2MuxServerSession {
 		server: http2.Server{
 			IdleTimeout:                  idleTimeout,
 			MaxReadFrameSize:             buf.BufferSize,
-			MaxConcurrentStreams:         math.MaxInt32,
-			MaxUploadBufferPerConnection: 1 << 30,
+			MaxConcurrentStreams:         1024,
+			MaxUploadBufferPerConnection: 16 << 20,
 		},
 	}
 	go func() {
@@ -207,6 +206,9 @@ func (s *h2MuxClientSession) MarkDead(conn *http2.ClientConn) {
 }
 
 func (s *h2MuxClientSession) Open() (net.Conn, error) {
+	if s.IsClosed() {
+		return nil, net.ErrClosed
+	}
 	pipeInReader, pipeInWriter := io.Pipe()
 	request := &http.Request{
 		Method: http.MethodConnect,

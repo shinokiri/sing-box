@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"time"
 
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
@@ -21,35 +20,32 @@ import (
 var _ N.Dialer = (*Client)(nil)
 
 type Client struct {
-	dialer           N.Dialer
-	serverAddr       M.Socksaddr
-	username         string
-	password         string
-	host             string
-	path             string
-	headers          http.Header
-	handshakeTimeout time.Duration
+	dialer     N.Dialer
+	serverAddr M.Socksaddr
+	username   string
+	password   string
+	host       string
+	path       string
+	headers    http.Header
 }
 
 type Options struct {
-	Dialer           N.Dialer
-	Server           M.Socksaddr
-	Username         string
-	Password         string
-	Path             string
-	Headers          http.Header
-	HandshakeTimeout time.Duration
+	Dialer   N.Dialer
+	Server   M.Socksaddr
+	Username string
+	Password string
+	Path     string
+	Headers  http.Header
 }
 
 func NewClient(options Options) *Client {
 	client := &Client{
-		dialer:           options.Dialer,
-		serverAddr:       options.Server,
-		username:         options.Username,
-		password:         options.Password,
-		path:             options.Path,
-		headers:          options.Headers,
-		handshakeTimeout: options.HandshakeTimeout,
+		dialer:     options.Dialer,
+		serverAddr: options.Server,
+		username:   options.Username,
+		password:   options.Password,
+		path:       options.Path,
+		headers:    options.Headers,
 	}
 	if options.Dialer == nil {
 		client.dialer = N.SystemDialer
@@ -75,11 +71,6 @@ func (c *Client) DialContext(ctx context.Context, network string, destination M.
 	conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.serverAddr)
 	if err != nil {
 		return nil, err
-	}
-	if c.handshakeTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.handshakeTimeout)
-		defer cancel()
 	}
 	if ctx.Done() != nil {
 		handshakeConn := conn

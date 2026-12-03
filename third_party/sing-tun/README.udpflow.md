@@ -1,6 +1,6 @@
 # Local sing-tun patches
 
-Upstream source: v0.9.7-0.20261126024559-1a13df1ac21f, as required by
+Upstream source: v0.9.7-0.20261130054406-f1dd9d4d8bb9, as required by
 sing-box v1.15.0-alpha.14 (126ce6c21ddf10769fe793458d34ae3add575872).
 
 The fork retains bounded asynchronous first-flow routing, fixed DNS failure

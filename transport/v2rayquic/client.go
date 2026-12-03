@@ -140,7 +140,7 @@ func (c *Client) offerNew(ctx context.Context) (*clientConnection, error) {
 		}
 		return nil, err
 	}
-	quicConn, err := qtls.Dial(ctx, udpConn, c.tlsConfig, c.quicConfig)
+	quicConn, err := qtls.Dial(ctx, udpConn, c.tlsConfig, c.quicConfig, nil)
 	if err != nil {
 		cleanup()
 		udpConn.Close()

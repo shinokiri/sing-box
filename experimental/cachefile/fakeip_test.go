@@ -36,42 +36,28 @@ func newFakeIPTestCacheWithScope(t testing.TB) (*CacheFile, *adapter.Scope) {
 	return cache, scope
 }
 
-func TestBufferedFakeIPReassignment(t *testing.T) {
-	for _, addressText := range []string{"198.18.0.21", "fc00::21"} {
-		for _, olderLayer := range []string{"disk", "writing"} {
-			t.Run(addressText+"/"+olderLayer, func(t *testing.T) {
-				cache := newFakeIPTestCache(t)
-				address := netip.MustParseAddr(addressText)
-				const oldDomain = "linux.do"
-				const newDomain = "ywaqstatic.yuewen.com"
-				if olderLayer == "disk" {
-					if err := cache.FakeIPStore(address, oldDomain); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					// Represent the immutable batch that an in-progress flush exposes.
-					cache.pendingAccess.Lock()
-					cache.writing = newPendingWrites()
-					cache.writing.fakeIPDomain[address] = oldDomain
-					if address.Is6() {
-						cache.writing.fakeIPAddress6[oldDomain] = address
-					} else {
-						cache.writing.fakeIPAddress4[oldDomain] = address
-					}
-					cache.pendingAccess.Unlock()
-				}
-				cache.FakeIPStoreAsync(address, newDomain, logger.NOP())
-				if got, found := cache.FakeIPLoad(address); !found || got != newDomain {
-					t.Fatalf("reverse mapping = %q, %v; want %q", got, found, newDomain)
-				}
-				if got, found := cache.FakeIPLoadDomain(newDomain, address.Is6()); !found || got != address {
-					t.Fatalf("new domain mapping = %v, %v; want %v", got, found, address)
-				}
-				if got, found := cache.FakeIPLoadDomain(oldDomain, address.Is6()); found {
-					t.Errorf("stale forward mapping: %s -> %v, but reverse lookup belongs to %s", oldDomain, got, newDomain)
-				}
-			})
+func storeFakeIP(t testing.TB, cache *CacheFile, address netip.Addr, domain string) {
+	t.Helper()
+	if err := cache.FakeIPStore(address, domain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFakeIPReassignment(t *testing.T) {
+	for _, address := range []netip.Addr{netip.MustParseAddr("198.18.0.21"), netip.MustParseAddr("fc00::21")} {
+		cache := newFakeIPTestCache(t)
+		storeFakeIP(t, cache, address, "linux.do")
+		storeFakeIP(t, cache, address, "ywaqstatic.yuewen.com")
+		if got, ok := cache.FakeIPLoad(address); !ok || got != "ywaqstatic.yuewen.com" {
+			t.Fatalf("reverse mapping: %q %v", got, ok)
 		}
+		if got, ok := cache.FakeIPLoadDomain("ywaqstatic.yuewen.com", address.Is6()); !ok || got != address {
+			t.Fatalf("forward mapping: %v %v", got, ok)
+		}
+		if _, ok := cache.FakeIPLoadDomain("linux.do", address.Is6()); ok {
+			t.Fatal("stale forward mapping")
+		}
+		checkFakeIPDiskIndex(t, cache)
 	}
 }
 
@@ -104,14 +90,16 @@ func TestPutFakeIPPreservesMovedDomain(t *testing.T) {
 		if err := putFakeIP(tx, oldAddress, "linux.do"); err != nil {
 			return err
 		}
-		// A buffered flush may write a domain's new address before writing the
-		// replacement owner of its old address, because it iterates a map.
+		// Move the domain before reassigning the address it used to own.
 		if err := putFakeIP(tx, newAddress, "linux.do"); err != nil {
 			return err
 		}
 		return putFakeIP(tx, oldAddress, "ywaqstatic.yuewen.com")
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.loadFakeIP(cache.DB); err != nil {
 		t.Fatal(err)
 	}
 	if got, found := cache.FakeIPLoadDomain("linux.do", false); !found || got != newAddress {
@@ -148,5 +136,28 @@ func TestFakeIPMetadataSurvivesReads(t *testing.T) {
 	}
 	if got := cache.FakeIPMetadata(); got != nil {
 		t.Fatalf("reset retained metadata: %v", got)
+	}
+}
+func TestPutFakeIPPreservesOwnerOfStaleForwardRecord(t *testing.T) {
+	for _, addr := range []netip.Addr{netip.MustParseAddr("198.18.0.21"), netip.MustParseAddr("fc00::21")} {
+		cache := newFakeIPTestCache(t)
+		storeFakeIP(t, cache, addr, "owner.example")
+		bucket := bucketFakeIPDomain4
+		if addr.Is6() {
+			bucket = bucketFakeIPDomain6
+		}
+		if err := cache.DB.Update(func(tx *bbolt.Tx) error {
+			return tx.Bucket(bucket).Put([]byte("stale.example"), addr.AsSlice())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cache.loadFakeIP(cache.DB); err != nil {
+			t.Fatal(err)
+		}
+		storeFakeIP(t, cache, addr.Next(), "stale.example")
+		if owner, ok := cache.FakeIPLoad(addr); !ok || owner != "owner.example" {
+			t.Fatalf("lost existing owner: %q %v", owner, ok)
+		}
+		checkFakeIPDiskIndex(t, cache)
 	}
 }
