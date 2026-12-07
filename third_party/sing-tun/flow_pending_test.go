@@ -121,7 +121,8 @@ func TestPendingFlowLimitsLeaveEstablishedFlowsUsable(t *testing.T) {
 				flows, packets = 1, pendingPacketLimit
 			}
 			if kind == "bytes" {
-				flows, packets, size = 16, pendingPacketLimit, 4096
+				flows, size = 16, 4096
+				packets = pendingByteLimit / (flows * size)
 			}
 			for i := 0; i < flows; i++ {
 				for j := 0; j < packets; j++ {

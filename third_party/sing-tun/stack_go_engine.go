@@ -130,8 +130,8 @@ type goEngine struct {
 	injectStack          goInjectStack
 	injectCount          atomic.Int32
 	injectMessage        goMessage
-	droppedInjectFrames  goDropCounter
-	droppedHairpinFrames goDropCounter
+	droppedInjectFrames  dropCounter
+	droppedHairpinFrames dropCounter
 	engineState          atomic.Uint32
 	exitReapPending      atomic.Bool
 	exitReapAccess       sync.Mutex
@@ -541,7 +541,7 @@ func (e *goEngine) injectFlowPacket(packet []byte, meta ForwardFrameMeta) {
 func (e *goEngine) inject(packet []byte, meta ForwardFrameMeta) {
 	if e.injectCount.Add(1) > goInjectQueueLimit {
 		e.injectCount.Add(-1)
-		e.droppedInjectFrames.record(e.stack.logger, "frames handed over between queues")
+		e.droppedInjectFrames.record(e.stack.logger, "go: ", "frames handed over between queues")
 		return
 	}
 	options := e.packetReadOptions.Load()
@@ -838,6 +838,9 @@ func (e *goEngine) dropNonUnicast(parsed *forwardPacket) bool {
 	if parsed.ipVersion == 4 && destination == e.stack.broadcastAddr {
 		return true
 	}
+	if e.stack.forwardMulticast && parsed.protocol == uint8(header.UDPProtocolNumber) && destination.IsMulticast() {
+		return false
+	}
 	return !destination.IsGlobalUnicast()
 }
 
@@ -868,7 +871,7 @@ func (e *goEngine) handleLoopbackHairpin(packet []byte, meta ForwardFrameMeta, p
 	frame := [1][]byte{packet}
 	err := e.platformIO.writeData(frame[:], meta, nil, 0)
 	if err == errGoTransmitBlocked {
-		e.droppedHairpinFrames.record(e.stack.logger, "loopback frames")
+		e.droppedHairpinFrames.record(e.stack.logger, "go: ", "loopback frames")
 	} else if err != nil {
 		e.stack.logger.Trace(E.Cause(err, "go: hairpin write"))
 	}
