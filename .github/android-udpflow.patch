@@ -205,7 +205,7 @@ index 059458d1745767f2a0795190265559f98206c054..0b2ea8f90a5d3f70c499e5d500c334db
              if (updateInfo == null) {
                  Log.d(TAG, "No update available")
 diff --git a/app/src/main/java/io/nekohasekai/sfa/Application.kt b/app/src/main/java/io/nekohasekai/sfa/Application.kt
-index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6fedddeb0 100644
+index 024ced496ce3805b56896271690ccdeeb77a2a66..92a36d5e6c99349f07ee604c13f4e5a3a69f1e59 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/Application.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/Application.kt
 @@ -25,8 +25,10 @@ import io.nekohasekai.sfa.database.Settings
@@ -214,7 +214,7 @@ index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6
  import io.nekohasekai.sfa.utils.HookStatusClient
 +import io.nekohasekai.sfa.utils.LibboxInitializer
  import io.nekohasekai.sfa.utils.PrivilegeSettingsClient
- import io.nekohasekai.sfa.vendor.Vendor
+ import io.nekohasekai.sfa.vendor.PackageQueryManager
 +import kotlinx.coroutines.DelicateCoroutinesApi
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.GlobalScope
@@ -234,7 +234,7 @@ index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6
      override fun onCreate() {
          super.onCreate()
          AppLifecycleObserver.register(this)
-@@ -62,15 +66,18 @@ class Application : Application() {
+@@ -62,16 +66,19 @@ class Application : Application() {
          cacheDir.mkdirs()
          installWorkingDir()
  
@@ -244,6 +244,7 @@ index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6
              Settings.dataStore.initialize()
              HookStatusClient.register(this@Application)
              PrivilegeSettingsClient.register(this@Application)
+             PackageQueryManager.registerListeners()
 -            runCatching {
 -                setupLibbox()
 -            }.onFailure {
@@ -260,7 +261,7 @@ index a02aac1c7afd419392d561f69dbe8beeebf15d98..4987abc2edba48aa27a46c0a7dc942a6
              UpdateProfileWork.reconfigureUpdater()
              HookModuleUpdateNotifier.sync(this@Application)
 @@ -89,6 +96,8 @@ class Application : Application() {
-         }
+         )
      }
  
 +    internal suspend fun awaitLibboxInitialization() = libboxInitializer.await()
@@ -327,10 +328,10 @@ index 7c23a03b12aaf7f058512eed09b797943992e755..d20d10870b4b1f0a0515f5f94f625cf8
      private var listener: InterfaceUpdateListener? = null
  
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-index 7605684893543096def835d55584154a2688ed7e..73ea8b325a504220c9af251f816b9b8986560739 100644
+index 8efe0e0f8710ad668339b46c62f2d8db1b6a91f7..e8328b57ac50e5dc4290b60fc1d92fa4895d7bc2 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-@@ -98,7 +98,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
+@@ -99,7 +99,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
      }
  
      override fun getInterfaces(): NetworkInterfaceIterator {
@@ -342,7 +343,7 @@ index 7605684893543096def835d55584154a2688ed7e..73ea8b325a504220c9af251f816b9b89
          val networkInterfaces = NetworkInterface.getNetworkInterfaces().toList()
          val interfaces = mutableListOf<LibboxNetworkInterface>()
          for (network in networks) {
-@@ -106,6 +109,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
+@@ -107,6 +110,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {
              val linkProperties = Application.connectivity.getLinkProperties(network) ?: continue
              val networkCapabilities =
                  Application.connectivity.getNetworkCapabilities(network) ?: continue

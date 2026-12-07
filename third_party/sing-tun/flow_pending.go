@@ -9,7 +9,7 @@ import (
 
 const (
 	pendingFlowLimit   = 64
-	pendingPacketLimit = 64
+	pendingPacketLimit = 128
 	pendingByteLimit   = 4 << 20
 )
 
