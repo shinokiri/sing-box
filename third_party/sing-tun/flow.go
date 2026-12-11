@@ -14,11 +14,12 @@ type ContextFlowHandler interface {
 }
 
 type FlowVerdict struct {
-	Action      FlowAction
-	Port        Port
-	Destination netip.AddrPort
-	UDPTimeout  time.Duration
-	NewTracker  func() FlowTracker
+	Action       FlowAction
+	Port         Port
+	Destination  netip.AddrPort
+	UDPTimeout   time.Duration
+	NewTracker   func() FlowTracker
+	NewInspector func() Inspector
 	// Cancellation invalidates the route without installing a drop tombstone.
 	// Contexts are shared by a group's flows and are never canceled by the flow.
 	RouteContexts []context.Context
@@ -62,6 +63,19 @@ type FlowTracker interface {
 type FlowHandle interface {
 	CloseFlow()
 }
+
+type Inspector interface {
+	InspectForward(data []byte) InspectAction
+	InspectReverse(data []byte) InspectAction
+}
+
+type InspectAction uint8
+
+const (
+	InspectAccept InspectAction = iota
+	InspectContinue
+	InspectReject
+)
 
 type FlowCloseReason uint8
 

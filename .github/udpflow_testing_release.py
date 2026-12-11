@@ -115,6 +115,7 @@ def publish():
         f"基于上游 [`v{state['upstream_version']}`（{state['upstream_commit'][:7]}）](https://github.com/{UPSTREAM}/commit/{state['upstream_commit']}) 的开发快照，包含现有 UDP flow 修复。\n\n"
         "Android 16+（API 36）ARM64 签名 APK，沿用本仓库签名；versionCode 递增，可覆盖安装。此 Release 标记为预发布，客户端可选择测试更新通道。\n\n"
         "## 各版本变更与验证记录\n\n"
+        "alpha.18 将 HTTP/2、V2Ray HTTP 和轻量 gRPC 客户端切换到共享的 HTTP/2 会话。等待响应时关闭流会立即唤醒读取方，并回收迟到的响应体。Go TUN 栈支持对已接受的 TCP、UDP 会话执行双向检查，异步首包路由会传递对应的检查器。\n\n"
         "alpha.17 更新 Tailscale 至 v1.106.3，支持为现有端点重新认证。Android 平台自动重定向接管路由范围，客户端在应用安装、替换或卸载时清除应用查询缓存。等待首次路由判定的单个流最多可暂存 128 个包，同时保留每个调度器 4 MiB 的总限额。\n\n"
         "alpha.16 同步核心、Android 客户端及四个本地 Go 依赖。FakeIP 新分配的映射在写盘成功后返回，并发写入按提交顺序更新双向索引。DNS 连接池结合上游的空闲连接回收与延迟拨号的上下文管理。Android 保留逐节点测速状态，并采用新版界面配色。\n\n"
         "alpha.14 更新了核心、Android 客户端和四个本地 Go 依赖。Go TUN 在两个协议栈之间转发时保留源地址，按原接收队列批量写回，并在切换路由时丢弃待写的旧回包。Snell v6 保留会话复用并接入上游的半关闭行为。\n\n"

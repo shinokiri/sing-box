@@ -2,13 +2,11 @@ package v2raygrpclite
 
 import (
 	std_bufio "bufio"
-	"context"
 	"encoding/binary"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/sagernet/sing/common"
@@ -23,20 +21,14 @@ import (
 var _ net.Conn = (*GunConn)(nil)
 
 type GunConn struct {
-	rawReader     io.Reader
+	rawReader     io.ReadCloser
 	reader        *std_bufio.Reader
 	writer        io.Writer
 	flusher       http.Flusher
-	create        chan struct{}
-	err           error
-	cancel        context.CancelFunc
 	readRemaining uint64
-	onClose       func()
-	access        sync.Mutex
-	closed        bool
 }
 
-func newGunConn(reader io.Reader, writer io.Writer, flusher http.Flusher) *GunConn {
+func newGunConn(reader io.ReadCloser, writer io.Writer, flusher http.Flusher) *GunConn {
 	return &GunConn{
 		rawReader: reader,
 		reader:    std_bufio.NewReader(reader),
@@ -45,43 +37,12 @@ func newGunConn(reader io.Reader, writer io.Writer, flusher http.Flusher) *GunCo
 	}
 }
 
-func newLateGunConn(writer io.Writer, cancel context.CancelFunc) *GunConn {
-	return &GunConn{
-		create: make(chan struct{}),
-		writer: writer,
-		cancel: cancel,
-	}
-}
-
-func (c *GunConn) setup(reader io.Reader, err error) {
-	c.access.Lock()
-	if c.closed {
-		c.access.Unlock()
-		common.Close(reader)
-		return
-	}
-	if reader != nil {
-		c.rawReader = reader
-		c.reader = std_bufio.NewReader(reader)
-	}
-	c.err = err
-	close(c.create)
-	c.access.Unlock()
-}
-
 func (c *GunConn) Read(b []byte) (n int, err error) {
 	n, err = c.read(b)
 	return n, baderror.WrapH2(err)
 }
 
 func (c *GunConn) read(b []byte) (n int, err error) {
-	if c.create != nil {
-		<-c.create
-		if c.err != nil {
-			return 0, c.err
-		}
-	}
-
 	if c.readRemaining > 0 {
 		if uint64(len(b)) > c.readRemaining {
 			b = b[:c.readRemaining]
@@ -114,6 +75,7 @@ func (c *GunConn) read(b []byte) (n int, err error) {
 func (c *GunConn) Write(b []byte) (n int, err error) {
 	varLen := varbin.UvarintLen(uint64(len(b)))
 	buffer := buf.NewSize(6 + varLen + len(b))
+	defer buffer.Release()
 	header := buffer.Extend(6 + varLen)
 	header[0] = 0x00
 	binary.BigEndian.PutUint32(header[1:5], uint32(1+varLen+len(b)))
@@ -154,30 +116,7 @@ func (c *GunConn) FrontHeadroom() int {
 }
 
 func (c *GunConn) Close() error {
-	c.access.Lock()
-	if c.closed {
-		c.access.Unlock()
-		return nil
-	}
-	c.closed = true
-	if c.create != nil {
-		select {
-		case <-c.create:
-		default:
-			c.err = net.ErrClosed
-			close(c.create)
-		}
-	}
-	reader := c.rawReader
-	c.access.Unlock()
-	err := common.Close(reader, c.writer)
-	if c.cancel != nil {
-		c.cancel()
-	}
-	if c.onClose != nil {
-		c.onClose()
-	}
-	return err
+	return c.rawReader.Close()
 }
 
 func (c *GunConn) LocalAddr() net.Addr {

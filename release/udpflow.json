@@ -1,7 +1,7 @@
 {
   "upstream_branch": "testing",
-  "upstream_version": "1.15.0-alpha.17",
-  "upstream_commit": "fcb5e9cd7eff1c0db45843c2e446783df2f7683e",
-  "android_client_commit": "c9ca21f80d058662ad023b7c4d5997cc621d8a5d",
+  "upstream_version": "1.15.0-alpha.18",
+  "upstream_commit": "d23e153a336c860df9c918ee823b22ce1f94bc38",
+  "android_client_commit": "faf6a7f5cdeb6b610a97b283cb314281c0336e23",
   "fork_revision": 1
 }
