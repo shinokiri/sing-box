@@ -328,7 +328,7 @@ index 7c23a03b12aaf7f058512eed09b797943992e755..d20d10870b4b1f0a0515f5f94f625cf8
      private var listener: InterfaceUpdateListener? = null
  
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-index 8efe0e0f8710ad668339b46c62f2d8db1b6a91f7..e8328b57ac50e5dc4290b60fc1d92fa4895d7bc2 100644
+index 5e54afba0077ac908c4746843dfe821e3642a13c..ff5438c9966cbecbfdc2825acafb6e3ac4f903ff 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 @@ -99,7 +99,10 @@ interface PlatformInterfaceWrapper : PlatformInterface {

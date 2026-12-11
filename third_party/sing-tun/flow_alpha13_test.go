@@ -52,7 +52,11 @@ type alpha13AcceptHandler struct {
 
 func (h *alpha13AcceptHandler) JudgeFlow(uint8, netip.AddrPort, netip.AddrPort, []byte) FlowVerdict {
 	h.calls++
-	return FlowVerdict{Action: ActionAccept, UDPTimeout: 37 * time.Second}
+	return FlowVerdict{
+		Action:       ActionAccept,
+		UDPTimeout:   37 * time.Second,
+		NewInspector: func() Inspector { return reverseRejectInspector{} },
+	}
 }
 
 func TestForwardAcceptTCPDecisionEndsAfterHandshake(t *testing.T) {
@@ -65,8 +69,13 @@ func TestForwardAcceptTCPDecisionEndsAfterHandshake(t *testing.T) {
 		header.TCP(ip.Payload()).Encode(&header.TCPFields{SrcPort: 50000, DstPort: 443, DataOffset: header.TCPMinimumSize, Flags: flags, WindowSize: 65535})
 		return ip
 	}
-	require.False(t, d.Dispatch(packet(header.TCPFlagSyn)))
-	require.False(t, d.Dispatch(packet(header.TCPFlagSyn)))
+	for range 2 {
+		raw := packet(header.TCPFlagSyn)
+		parsed, ok := parseForwardPacket(raw)
+		require.True(t, ok)
+		require.False(t, d.dispatch(raw, &parsed))
+		require.NotNil(t, parsed.verdict.NewInspector, "both the first and retransmitted SYN must carry the inspector")
+	}
 	require.Equal(t, 1, h.calls, "retransmitted SYN should reuse the decision")
 	require.False(t, d.Dispatch(packet(header.TCPFlagAck)))
 	require.Empty(t, d.table, "established TCP sessions are owned by the stack")

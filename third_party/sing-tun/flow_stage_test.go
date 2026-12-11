@@ -77,6 +77,11 @@ type pendingGoIO struct{ goPlatformIO }
 func (*pendingGoIO) wake()               {}
 func (*pendingGoIO) transmitPrefix() int { return 0 }
 
+type reverseRejectInspector struct{}
+
+func (reverseRejectInspector) InspectForward([]byte) InspectAction { return InspectContinue }
+func (reverseRejectInspector) InspectReverse([]byte) InspectAction { return InspectReject }
+
 func TestGoEngineDefersRoutingAndHandsAcceptedVerdictBack(t *testing.T) {
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	handler := &pendingHandler{judge: func(ctx context.Context, _ netip.AddrPort, _ []byte) FlowVerdict {
@@ -85,7 +90,11 @@ func TestGoEngineDefersRoutingAndHandsAcceptedVerdictBack(t *testing.T) {
 		case <-unblock:
 		case <-ctx.Done():
 		}
-		return FlowVerdict{Action: ActionAccept, UDPTimeout: 37 * time.Second}
+		return FlowVerdict{
+			Action:       ActionAccept,
+			UDPTimeout:   37 * time.Second,
+			NewInspector: func() Inspector { return reverseRejectInspector{} },
+		}
 	}}
 	stack, err := NewGo(StackOptions{Context: t.Context(), Handler: handler, Logger: logger.NOP()})
 	require.NoError(t, err)
@@ -107,6 +116,11 @@ func TestGoEngineDefersRoutingAndHandsAcceptedVerdictBack(t *testing.T) {
 	require.Equal(t, "retained", string(header.UDP(parsed.transport).Payload()))
 	require.False(t, engine.dispatchStage.DispatchParsed(frame.buffer.Bytes(), frame.meta, &parsed))
 	require.Equal(t, 37*time.Second, parsed.verdict.UDPTimeout)
+	var inspection goInspection
+	inspection.attach(&parsed.verdict)
+	require.True(t, inspection.inspect([]byte("request"), false))
+	require.False(t, inspection.inspect([]byte("reply"), true), "the asynchronous handoff must retain the inspector")
+	require.False(t, inspection.inspect([]byte("later request"), false))
 	stack.closed.Store(true)
 	engine.injectFlowPacket(pendingPacket(50001, []byte("closed")), ForwardFrameMeta{})
 	require.Nil(t, engine.injectStack.popAll(), "shutdown must stop late asynchronous handoffs")
