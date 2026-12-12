@@ -136,7 +136,7 @@ func newDefault(ctx context.Context, options option.DialerOptions, cellularCompa
 					networkFallbackDelay = defaultOptions.FallbackDelay
 				}
 				if networkStrategy == nil {
-					networkStrategy = common.Ptr(C.NetworkStrategyDefault)
+					networkStrategy = new(C.NetworkStrategyDefault)
 					defaultNetworkStrategy = true
 				}
 				if options.TCPFastOpen {
