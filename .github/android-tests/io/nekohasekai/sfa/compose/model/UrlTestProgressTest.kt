@@ -1,16 +1,46 @@
 package io.nekohasekai.sfa.compose.model
 
+import io.nekohasekai.libbox.OutboundGroup
+import io.nekohasekai.libbox.OutboundGroupItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UrlTestProgressTest {
     private fun node(tag: String, id: Long = 0, state: Int = UrlTestState.IDLE, delay: Int = 123) =
-        GroupItem(tag, "test", "Test", 1, delay, id, state)
+        GroupItem(tag, "test", "Test", delay, id, state)
 
     private fun group(tag: String, items: List<GroupItem>, id: Long = 0, running: Boolean = false) =
         Group(tag, "selector", "Selector", true, items.first().tag, true, items, id, running)
+
+    @Test
+    fun sameDelayStillUpdatesTestStateAndBatch() {
+        fun snapshot(id: Long, state: Int) = OutboundGroup(
+            tag = "all",
+            type = "selector",
+            selectable = true,
+            selected = "a",
+            isExpand = true,
+            items = listOf(
+                OutboundGroupItem(
+                    tag = "a", type = "test", urlTestTime = 0, urlTestDelay = 0,
+                    urlTestID = id, urlTestState = state,
+                ),
+            ),
+            urlTestID = id,
+            urlTestRunning = true,
+            urlTestProgressSupported = true,
+        )
+        val queued = listOf(snapshot(1, UrlTestState.QUEUED)).mergeGroups(emptyList()) { it }
+        val running = listOf(snapshot(1, UrlTestState.RUNNING)).mergeGroups(queued) { it }
+        assertEquals(UrlTestState.RUNNING, running.single().items.single().urlTestState)
+        val next = listOf(snapshot(2, UrlTestState.RUNNING)).mergeGroups(running) { it }
+        assertEquals(2L, next.single().items.single().urlTestId)
+        val unchanged = listOf(snapshot(2, UrlTestState.RUNNING)).mergeGroups(next) { it }
+        assertSame(next.single(), unchanged.single())
+    }
 
     @Test
     fun startingHidesEveryOldNumberIncludingQueuedAndNestedNodes() {

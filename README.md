@@ -12,7 +12,7 @@ Release selection queries only version metadata through GraphQL; transient API
 read failures retry at most three times without accepting partial results.
 
 Updates merge the released core snapshot, pin a matching Android client, and rebase
-local `sing-mux`, `sing-tun`, and `sing-snell` changes onto their required versions.
+local `sing`, `sing-mux`, `sing-tun`, and `sing-snell` changes onto their required versions.
 Fork automation and Android patches are retained. A conflict, mismatched dependency,
 or failed test stops publication and reports the reason in Actions; the existing
 public release remains available. Core, race, Android unit, and signed APK checks
@@ -31,7 +31,12 @@ See [UDP flow and build notes](SNELL_UDP_FLOW_ADAPTER.md) for changes and valida
 
 ## Documentation
 
-https://sing-box.sagernet.org
+[Upstream documentation](https://sing-box.sagernet.org)
+
+Fork-specific options are documented separately for
+[Snell](docs/configuration/outbound/snell.md) ([中文](docs/configuration/outbound/snell.zh.md)),
+[VLESS](docs/configuration/outbound/vless.md) ([中文](docs/configuration/outbound/vless.zh.md)) and
+[dialing](docs/configuration/shared/dial.md) ([中文](docs/configuration/shared/dial.zh.md)).
 
 ## License
 

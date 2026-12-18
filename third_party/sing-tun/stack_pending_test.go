@@ -48,10 +48,10 @@ func (t *pendingTun) Write(b []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 }
-func (*pendingTun) Name() (string, error)            { return "pending-test", nil }
-func (*pendingTun) Start() error                     { return nil }
-func (t *pendingTun) Close() error                   { t.closeOnce.Do(func() { close(t.closed) }); return nil }
-func (*pendingTun) UpdateRouteOptions(Options) error { return nil }
+func (*pendingTun) Name() (string, error)       { return "pending-test", nil }
+func (*pendingTun) Start() error                { return nil }
+func (t *pendingTun) Close() error              { t.closeOnce.Do(func() { close(t.closed) }); return nil }
+func (*pendingTun) UpdateOptions(Options) error { return nil }
 func (t *pendingTun) WritePacket(pkt *stack.PacketBuffer) (int, error) {
 	view := pkt.ToView()
 	defer view.Release()

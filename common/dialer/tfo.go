@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,7 @@ import (
 
 type slowOpenConn struct {
 	dialer         *tfo.Dialer
-	prepare        func() *networkTFOChoice
+	parent         *DefaultDialer
 	networkHandle  uint64
 	cellularCompat bool
 	ctx            context.Context
@@ -52,11 +53,11 @@ func dialSlowContext(dialer *tfo.Dialer, ctx context.Context, network string, de
 	return newSlowOpenConn(dialer, ctx, network, destination, netns, nil), nil
 }
 
-func newSlowOpenConn(dialer *tfo.Dialer, ctx context.Context, network string, destination M.Socksaddr, netns string, prepare func() *networkTFOChoice) *slowOpenConn {
+func newSlowOpenConn(dialer *tfo.Dialer, ctx context.Context, network string, destination M.Socksaddr, netns string, parent *DefaultDialer) *slowOpenConn {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	return &slowOpenConn{
 		dialer:      dialer,
-		prepare:     prepare,
+		parent:      parent,
 		ctx:         ctx,
 		cancel:      cancel,
 		netns:       netns,
@@ -78,17 +79,40 @@ func (c *slowOpenConn) PrepareTFO() (cellularCompat bool, networkHandle uint64) 
 		return false, 0
 	default:
 	}
-	c.prepareLocked()
+	// Namespace-bound sockets resolve local addresses inside Write. They
+	// cannot participate in the Android network policy.
+	if c.netns == "" {
+		c.prepareLocked()
+	}
 	return c.cellularCompat, c.networkHandle
 }
 
 func (c *slowOpenConn) prepareLocked() {
-	if c.prepare != nil {
-		choice := c.prepare()
+	d := c.parent
+	if d == nil {
+		return
+	}
+	c.parent = nil
+	local, err := d.localAddress(c.destination.IsIPv6(), 0)
+	if err != nil {
+		c.err = err
+		return
+	}
+	if d.androidTFO && d.selectTFO != nil {
+		ip := local.Addr.Unmap().WithZone("")
+		if ip.IsUnspecified() {
+			ip = netip.Addr{}
+		}
+		choice := d.selectTFO(ip)
 		c.dialer = &choice.Dialer
 		c.cellularCompat = choice.cellularCompat
 		c.networkHandle = choice.networkHandle
-		c.prepare = nil
+	}
+	if local.IsValid() {
+		// A shared policy must never retain a previous CIDR lookup.
+		dialer := *c.dialer
+		dialer.LocalAddr = local.TCPAddr()
+		c.dialer = &dialer
 	}
 }
 
@@ -128,6 +152,9 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 	// TFO opens the socket on the first write, so enter the namespace here.
 	conn, err := listener.ListenNetworkNamespace[net.Conn](c.ctx, c.netns, func() (net.Conn, error) {
 		c.prepareLocked()
+		if c.err != nil {
+			return nil, c.err
+		}
 		return c.dialer.DialContext(c.ctx, c.network, c.destination.String(), b)
 	})
 	if err == nil {

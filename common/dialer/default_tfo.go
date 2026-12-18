@@ -41,15 +41,9 @@ func (d *DefaultDialer) dialTFOInterface(ctx context.Context, network string, ad
 	if d.androidTFO {
 		// Read the latest cached policy on the first write, not when the lazy
 		// connection is returned to the caller.
-		if address.IsIPv6() {
-			return d.dialSlowContext(&d.dialer6, ctx, network, address)
-		}
-		return d.dialSlowContext(&d.dialer4, ctx, network, address)
+		return d.newSlowOpenConn(ctx, network, address), nil
 	}
-	tcpDialer := d.dialer4
-	if address.IsIPv6() {
-		tcpDialer = d.dialer6
-	}
+	tcpDialer := d.dialer
 	iif := interfaces[0]
 	defaultInterface := d.networkManager.InterfaceMonitor().DefaultInterface()
 	if defaultInterface == nil || iif.Index != defaultInterface.Index {

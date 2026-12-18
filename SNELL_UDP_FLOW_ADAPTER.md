@@ -318,27 +318,24 @@ Allocation counts and mock-transport throughput are not device power
 measurements or network RTT. The separate `test/` module's external-server/Docker suite is
 not part of this core-module gate.
 
-After the checks pass, branch push/manual builds compile a signed ARM64 APK
-for Android 16 and later (minimum API 36), with the pinned client's Go version
-(currently 1.26.8), NDK r29, and JDK 17.
-Pull requests run core checks only. The native
-library and APK are built on one runner, with one toolchain setup and cached
-Go native compilation. They use
-`build_libbox -target android -platform android/arm64` and package one signed
-`other` APK. The Gradle init script
-disables ABI splits and filters all native dependencies to `arm64-v8a`; CI
-checks that exactly one APK contains only that ABI and includes libbox.
-It also verifies the built APK's signature with `apksigner` before uploading.
+The testing branch, in-repository pull requests and manual builds produce a
+signed ARM64 APK for Android 16 and later (minimum API 36). External pull
+requests run core checks only. Only the testing branch can publish a prerelease.
+The native library and APK share one runner, with the Go version from the
+pinned client's `version.properties`, NDK r29, JDK 17 and a checksum-verified
+Kotlin compiler. The native step runs
+`go tool sing-ffi build experimental/libbox/ffi.json --platform android-main --target android/arm64`
+with the tested version and the client's library directory passed through
+`--set VERSION=...` and `--set OUT=...`. Only the main AAR is built.
+The Gradle init script disables ABI splits and filters native dependencies
+to `arm64-v8a`. CI checks that exactly one signed `other` APK contains only that
+ABI and includes libbox. It verifies the APK with `apksigner` before uploading.
 
-The APK's API 36 minimum lets R8 optimize away obsolete Android compatibility
-paths. NDK r29's `meta/platforms.json` exposes native APIs only through 35, so
-libbox is compiled with `-androidapi 35`, the highest supported native interface,
-while the installable APK requires API 36. This also enables Clang's RELR
-relocation packing. The native build helper defaults to ARM64 and no longer
-builds an API 21 compatibility library. It honors the explicit NDK path selected
-by CI. The pinned client's compile/target SDK and core-library desugaring remain
-as upstream specifies; raising the system minimum does not justify guessing
-a newer CPU instruction set or rebuilding every third-party dependency.
+The APK's minimum API 36 lets R8 optimize away obsolete Android compatibility
+paths. NDK r29 exposes native APIs only through 35, so the `android-main`
+platform in `ffi.json` uses API 35 and enables RELR relocation packing.
+The pinned client's compile/target SDK and core-library desugaring follow
+upstream.
 
 Native libraries are stored uncompressed, allowing Android to load them directly
 from the APK without extracting a second copy. This increases the downloadable

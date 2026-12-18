@@ -105,8 +105,7 @@ func newNetworkTFODialer(ctx context.Context, options option.DialerOptions) (*De
 	}
 	dialer.androidTFO = true
 	dialer.bindNetwork = testNetworkBind
-	dialer.selectTFO4 = newNetworkTFOSelector(&dialer.dialer4, dialer.networkManager, options, dialer.bindNetwork, false)
-	dialer.selectTFO6 = newNetworkTFOSelector(&dialer.dialer6, dialer.networkManager, options, dialer.bindNetwork, false)
+	dialer.selectTFO = newNetworkTFOSelector(&dialer.dialer, dialer.networkManager, options, dialer.bindNetwork, false)
 	return dialer, nil
 }
 
@@ -180,7 +179,7 @@ func TestPlatformTFONetworkPolicy(t *testing.T) {
 							if manager.interfaceReads.Load() != reads {
 								t.Fatal("first write enumerated network interfaces")
 							}
-							if dialer.dialer4.DisableTFO != !configured || dialer.dialer6.DisableTFO != !configured {
+							if dialer.dialer.DisableTFO != !configured {
 								t.Fatal("network policy changed the configured shared dialer")
 							}
 						})
@@ -254,6 +253,66 @@ func TestPlatformTFONetworkExplicitBinding(t *testing.T) {
 	}
 }
 
+func TestPlatformTFONetworkPrefixBinding(t *testing.T) {
+	for _, tc := range []struct {
+		family  string
+		address string
+		config  string
+	}{
+		{"tcp4", "127.0.0.1/8", `{"tcp_fast_open":true,"inet4_bind_address":"127.0.0.0/8"}`},
+		{"tcp6", "::1/120", `{"tcp_fast_open":true,"inet6_bind_address":"::/120"}`},
+	} {
+		t.Run(tc.family, func(t *testing.T) {
+			destination := networkTFOListener(t, tc.family)
+			ctx := tfoContext(t, adapter.NetworkOptions{}, nil)
+			manager := service.FromContext[adapter.NetworkManager](ctx).(*tfoNetworkManager)
+			iif := *manager.loopback
+			iif.Flags = net.FlagUp | net.FlagLoopback
+			iif.Addresses = []netip.Prefix{netip.MustParsePrefix(tc.address)}
+			manager.sources.Update([]control.Interface{iif})
+			manager.interfaces = []adapter.NetworkInterface{
+				{Interface: iif, Type: C.InterfaceTypeWIFI, NetworkHandle: 101},
+				{Interface: control.Interface{Name: "cellular", Index: 12345}, Type: C.InterfaceTypeCellular, NetworkHandle: 102},
+			}
+			manager.tfoState.Store(adapter.NewNetworkTFOState(12345, manager.interfaces))
+			d, err := newNetworkTFODialer(ctx, tfoOptions(t, tc.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dial := func() *slowOpenConn {
+				t.Helper()
+				conn, err := d.DialContext(ctx, tc.family, destination)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { conn.Close() })
+				return conn.(*slowOpenConn)
+			}
+			prepared, pending := dial(), dial()
+			if cellular, handle := prepared.PrepareTFO(); cellular || handle != 101 {
+				t.Fatalf("prefix chose cellular=%v handle=%d, want Wi-Fi handle 101", cellular, handle)
+			}
+			// The prepared connection keeps its selected network and source. A
+			// pending connection must recheck the prefix instead of falling back.
+			manager.sources.Update([]control.Interface{})
+			manager.tfoState.Store(adapter.NewNetworkTFOState(12345, manager.interfaces[1:]))
+			if err := networkTFOExchange(prepared, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := prepared.dialer.LocalAddr.(*net.TCPAddr).AddrPort().Addr().Unmap(); got != iif.Addresses[0].Addr() || d.dialer.LocalAddr != nil {
+				t.Fatalf("local address=%v, shared dialer=%v", got, d.dialer.LocalAddr)
+			}
+			if _, err := pending.Write([]byte("ping")); err == nil {
+				t.Fatal("first write ignored the vanished source prefix")
+			}
+			if conn, err := d.DialContext(ctx, tc.family, destination); err == nil {
+				conn.Close()
+				t.Fatal("dial did not reject an unavailable source prefix")
+			}
+		})
+	}
+}
+
 func TestPlatformTFONetworkMissingRecordAtFirstWrite(t *testing.T) {
 	destination := networkTFOListener(t, "tcp4")
 	ctx := tfoContext(t, adapter.NetworkOptions{}, nil)
@@ -319,12 +378,10 @@ func TestPlatformTFONetworkPolicyNoAllocations(t *testing.T) {
 	}
 	for _, kind := range []C.InterfaceType{C.InterfaceTypeWIFI, C.InterfaceTypeCellular} {
 		manager.interfaces[0].Type = kind
+		manager.interfaces[0].Addresses = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("::1/128")}
 		publishTFOPolicy(manager)
-		for _, ipv6 := range []bool{false, true} {
-			selectDialer := dialer.selectTFO4
-			if ipv6 {
-				selectDialer = dialer.selectTFO6
-			}
+		for _, ip := range []netip.Addr{{}, netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()} {
+			selectDialer := func() *networkTFOChoice { return dialer.selectTFO(ip) }
 			selected := selectDialer()
 			reads := manager.interfaceReads.Load()
 			allocations := testing.AllocsPerRun(1000, func() { selected = selectDialer() })
@@ -350,7 +407,7 @@ func TestPlatformTFONetworkConcurrentPolicyPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ordinary := dialer.selectTFO4()
+	ordinary := dialer.selectTFO(netip.Addr{})
 	if !ordinary.DisableTFO {
 		t.Fatal("cellular policy enabled TFO")
 	}
@@ -364,9 +421,9 @@ func TestPlatformTFONetworkConcurrentPolicyPublication(t *testing.T) {
 	for range 16 {
 		group.Go(func() {
 			for range 1000 {
-				selected := dialer.selectTFO4()
+				selected := dialer.selectTFO(netip.Addr{})
 				before := selected.DisableTFO
-				_ = dialer.selectTFO4()
+				_ = dialer.selectTFO(netip.Addr{})
 				if selected.DisableTFO != before || selected.Control == nil {
 					t.Error("published dialer was mutated or lost binding")
 				}
@@ -385,10 +442,10 @@ func BenchmarkPlatformTFONetworkPolicy(b *testing.B) {
 			manager := &tfoNetworkManager{}
 			manager.tfoState.Store(adapter.NewNetworkTFOState(1, []adapter.NetworkInterface{{Interface: iif, Type: kind, NetworkHandle: 1}}))
 			dialer := &DefaultDialer{networkManager: manager}
-			selectDialer := newNetworkTFOSelector(&dialer.dialer4, manager, option.DialerOptions{}, testNetworkBind, false)
+			selectDialer := newNetworkTFOSelector(&dialer.dialer, manager, option.DialerOptions{}, testNetworkBind, false)
 			b.ReportAllocs()
 			for b.Loop() {
-				selected := selectDialer()
+				selected := selectDialer(netip.Addr{})
 				if selected.DisableTFO != (kind == C.InterfaceTypeCellular) {
 					b.Fatal("unexpected policy")
 				}

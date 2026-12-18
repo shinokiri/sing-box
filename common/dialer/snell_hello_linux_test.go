@@ -150,7 +150,7 @@ func TestSnellHelloDeferredTFO(t *testing.T) {
 					sockets.Add(1)
 					return nil
 				})
-				base, err := NewDefault(ctx, tfoOptions(t, `{"tcp_fast_open":true,"connect_timeout":"2s"}`))
+				base, err := newLoopbackTFODialer(ctx, tfoOptions(t, `{"tcp_fast_open":true,"connect_timeout":"2s"}`))
 				if err != nil {
 					t.Fatal(err)
 				}

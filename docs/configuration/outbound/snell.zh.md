@@ -1,130 +1,19 @@
----
-icon: material/new-box
----
+# Snell 在本分支的扩展字段
 
-!!! question "自 sing-box 1.14.0 起"
-
-### 结构
-
-```json
-{
-  "type": "snell",
-  "tag": "snell-out",
-
-  "server": "127.0.0.1",
-  "server_port": 1080,
-  "version": 4,
-  "psk": "password",
-  "userkey": "",
-  "reuse": false,
-  "udp_flow": false,
-  "network": "tcp",
-  "obfs_mode": "",
-  "obfs_host": "",
-
-  ... // 拨号字段
-}
-```
-
-### 版本 6 结构
-
-```json
-{
-  "type": "snell",
-  "tag": "snell-out",
-
-  "server": "127.0.0.1",
-  "server_port": 1080,
-  "version": 6,
-  "psk": "password",
-  "userkey": "",
-  "reuse": false,
-  "udp_flow": false,
-  "network": "tcp",
-  "mode": "",
-
-  ... // 拨号字段
-}
-```
-
-### 字段
-
-#### server
-
-==必填==
-
-服务器地址。
-
-#### server_port
-
-==必填==
-
-服务器端口。
-
-#### version
-
-==必填==
-
-Snell 协议版本，`4` `6` 之一。
-
-版本 `4` 支持 HTTP 混淆（`obfs_mode` / `obfs_host`）；版本 `6` 以流量整形（`mode`）
-取而代之，并要求 `psk` 长度为 12 到 255 字节。
-
-!!! note
-
-    由于我们有意不支持 Snell v5 的 QUIC 代理模式，v5 的线路协议实际上与 v4 没有区别，
-    因此不提供独立的 v4 服务器和 v5 客户端。
-
-#### psk
-
-==必填==
-
-预共享密钥。
-
-#### userkey
-
-用户密钥，用于向多用户服务器进行认证。
-
-#### reuse
-
-启用连接复用（Snell v2 `CONNECT` 命令）。
-
-#### udp_flow
+## udp_flow
 
 启用实验性的 sing-tun UDP Flow 适配器。它会让每个 UDP 五元组分别解析并执行 DNAT，并在条件允许时让同一 selector 复用一条 Snell UDP packet connection。Fake-IP UDP 流量在路由到该出站前必须先经过 `resolve` 路由动作。
 
-#### network
+## hello_framing
 
-启用的网络协议。
+仅适用于 Snell v6 的 `default` 模式。该项使用私有 Hello 封装，需要配套的接收端解码器。原版 Snell 服务端无法直接接收，封装本身不提供 TLS。
 
-`tcp` 或 `udp`。
+## cellular_tfo_compat
 
-默认所有。
+默认关闭。启用前须部署并验证[配套中转适配器](../../../contrib/snell-tfo-compat/README.md)，同时启用 `hello_framing` 和 `tcp_fast_open`。仅支持直连中转的 Snell v6 节点，不支持 `detour`。
 
-#### obfs_mode
+只有 Android 选定蜂窝网络时才标记首个 Hello。首包和套接字使用同一个网络选择。Wi-Fi 按配置使用原生 TFO，未识别的网络使用普通 TCP。已建立的连接、会话复用和其他平台的策略保持原样。
 
-==仅版本 4==
+中转仅调整带标记连接的 SYN-ACK 确认号。客户端会补发一次首段，由接收端 TCP 去重。这会增加少量流量，可能影响拥塞窗口的使用，效果取决于实际网络。
 
-HTTP 混淆模式，`none` `http` 之一。
-
-默认为 `none`。
-
-#### obfs_host
-
-==仅版本 4==
-
-`obfs_mode` 为 `http` 时发送的 HTTP `Host` 头。
-
-默认为 `bing.com`。
-
-#### mode
-
-==仅版本 6==
-
-流量整形模式，`default` `unshaped` `unsafe-raw` 之一。
-
-默认为 `default`。
-
-### 拨号字段
-
-参阅 [拨号字段](/zh/configuration/shared/dial/)。
+[本分支的拨号选项](../shared/dial.zh.md)
