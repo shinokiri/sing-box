@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/sourceaddr"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
@@ -48,6 +49,7 @@ type tfoNetworkManager struct {
 	protect        control.Func
 	loopback       *control.Interface
 	interfaces     []adapter.NetworkInterface
+	sources        sourceaddr.Table
 	tfoState       atomic.Pointer[adapter.NetworkTFOState]
 	interfaceReads atomic.Int64
 }
@@ -68,6 +70,8 @@ func (m *tfoNetworkManager) NetworkInterfaces() []adapter.NetworkInterface {
 	m.interfaceReads.Add(1)
 	return m.interfaces
 }
+
+func (m *tfoNetworkManager) SourceAddresses() *sourceaddr.Table { return &m.sources }
 
 func (m *tfoNetworkManager) NetworkTFOState() *adapter.NetworkTFOState {
 	return m.tfoState.Load()

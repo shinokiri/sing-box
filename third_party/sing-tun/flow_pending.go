@@ -109,7 +109,7 @@ func (d *ForwardDispatcher) resolvePendingFlow(p *pendingFlow) {
 		return
 	}
 	verdict := d.judgePendingPacket(p.ctx, first)
-	installed := false
+	installed, exhausted := false, false
 	for {
 		d.access.Lock()
 		if d.returnPath.closed.Load() || p.ctx.Err() != nil || d.async.pending[p.key] != p {
@@ -123,7 +123,7 @@ func (d *ForwardDispatcher) resolvePendingFlow(p *pendingFlow) {
 			first = p.packets[0]
 			d.access.Unlock()
 			verdict = d.judgePendingPacket(p.ctx, first)
-			installed = false
+			installed, exhausted = false, false
 			continue
 		}
 		// A blocked writeback can leave new packets queued past the rejection
@@ -137,7 +137,7 @@ func (d *ForwardDispatcher) resolvePendingFlow(p *pendingFlow) {
 				first = p.packets[0]
 				d.access.Unlock()
 				verdict = d.judgePendingPacket(p.ctx, first)
-				installed = false
+				installed, exhausted = false, false
 				continue
 			}
 		}
@@ -156,10 +156,13 @@ func (d *ForwardDispatcher) resolvePendingFlow(p *pendingFlow) {
 				continue
 			}
 			var handled bool
-			if entry := d.table[p.key]; installed && entry != nil {
-				handled = d.handleHit(p.key, entry, &current, raw, d.now())
+			if exhausted {
+				d.stageReject(&current)
+				handled = true
+			} else if entry := d.table[p.key]; installed && entry != nil {
+				handled = d.handleHit(entry, &current, raw, d.now())
 			} else {
-				handled = d.installVerdict(p.key, &current, raw, verdict)
+				handled, exhausted = d.installVerdict(p.key, &current, raw, verdict)
 				installed = true
 			}
 			if !handled {

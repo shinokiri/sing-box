@@ -4,6 +4,7 @@ package dialer
 
 import (
 	"fmt"
+	"net/netip"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -32,8 +33,7 @@ func TestPlatformTFOCellularPreparedBinding(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				d.selectTFO4 = newNetworkTFOSelector(&d.dialer4, manager, options, testMarkNetwork, true)
-				d.selectTFO6 = newNetworkTFOSelector(&d.dialer6, manager, options, testMarkNetwork, true)
+				d.selectTFO = newNetworkTFOSelector(&d.dialer, manager, options, testMarkNetwork, true)
 				destination := networkTFOListener(t, family)
 				conn, err := d.DialContext(ctx, family, destination)
 				if err != nil {
@@ -89,13 +89,13 @@ func TestPlatformTFOCellularRequiresOptInAndIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			selectChoice := newNetworkTFOSelector(&d.dialer4, manager, option.DialerOptions{}, testNetworkBind, optIn)
-			choice := selectChoice()
+			selectChoice := newNetworkTFOSelector(&d.dialer, manager, option.DialerOptions{}, testNetworkBind, optIn)
+			choice := selectChoice(netip.Addr{})
 			want := optIn && known
 			if choice.cellularCompat != want || choice.DisableTFO == want {
 				t.Fatalf("opt-in=%v known=%v choice=%+v", optIn, known, choice)
 			}
-			if n := testing.AllocsPerRun(1000, func() { _ = selectChoice() }); n != 0 {
+			if n := testing.AllocsPerRun(1000, func() { _ = selectChoice(netip.Addr{}) }); n != 0 {
 				t.Fatalf("cached cellular selection allocates: %v", n)
 			}
 		}

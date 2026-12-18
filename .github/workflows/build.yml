@@ -196,16 +196,26 @@ jobs:
         if: env.BUILD_ANDROID == 'true'
         with:
           cache-provider: basic
+      - name: Set up the Kotlin compiler for sing-ffi
+        if: env.BUILD_ANDROID == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.4.10/kotlin-compiler-2.4.10.zip -o kotlin.zip
+          echo '473dd66c7a3ef4b182065b3da670466c1bf2773a9dbb0ed8b33a39fe9d4f876d  kotlin.zip' | sha256sum -c -
+          unzip -q kotlin.zip
+          echo "$PWD/kotlinc/bin" >> "$GITHUB_PATH"
+          echo "KOTLIN_HOME=$PWD/kotlinc" >> "$GITHUB_ENV"
       - name: Build Android 16 ARM64 library with Naive
         if: env.BUILD_ANDROID == 'true'
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          GOTOOLCHAIN: local
         run: |
-          make lib_install
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          go run ./cmd/internal/build_libbox -target android -platform android/arm64
-          mkdir -p clients/android/app/libs
-          cp libbox.aar clients/android/app/libs/
+          version=$(jq -er '.version' "$RUNNER_TEMP/udpflow-source.json")
+          go tool sing-ffi build experimental/libbox/ffi.json \
+            --platform android-main --target android/arm64 \
+            --set "VERSION=$version" --set "OUT=$PWD/clients/android/app/libs"
+          test -s clients/android/app/libs/libbox.aar
       - name: Install signing key
         if: env.BUILD_ANDROID == 'true'
         env:
