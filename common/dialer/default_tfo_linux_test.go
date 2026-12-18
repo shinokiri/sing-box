@@ -103,6 +103,19 @@ func tfoOptions(t *testing.T, content string) option.DialerOptions {
 	return options
 }
 
+// Loopback has no Android Network handle. Supply the Wi-Fi policy and a
+// test binder on Android so the real socket exercises configured TFO, not
+// the intentional ordinary-TCP fallback for an unidentified network.
+func newLoopbackTFODialer(ctx context.Context, options option.DialerOptions) (*DefaultDialer, error) {
+	if !C.IsAndroid {
+		return NewDefault(ctx, options)
+	}
+	manager := service.FromContext[adapter.NetworkManager](ctx).(*tfoNetworkManager)
+	manager.interfaces[0].Type = C.InterfaceTypeWIFI
+	publishTFOPolicy(manager)
+	return newNetworkTFODialer(ctx, options)
+}
+
 // Exercise real kernel sockets through the Android platform-interface branch.
 // Checking TCP_FASTOPEN_CONNECT distinguishes an ordinary successful TCP
 // connection from a dial which actually requested TFO, even without a cookie.
@@ -147,7 +160,7 @@ func TestPlatformTCPFastOpen(t *testing.T) {
 					})
 					ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 					defer cancel()
-					dialer, err := NewDefault(ctx, tfoOptions(t, fmt.Sprintf(`{"tcp_fast_open":%v}`, enabled)))
+					dialer, err := newLoopbackTFODialer(ctx, tfoOptions(t, fmt.Sprintf(`{"tcp_fast_open":%v}`, enabled)))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -384,6 +397,9 @@ func TestPlatformTFOSoleInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise Linux interface binding even when the test host is Android.
+	// Network-handle binding is covered by TestPlatformTFONetworkBindingSnapshot.
+	dialer.androidTFO = false
 	conn, err := dialer.DialContext(ctx, "tcp", M.ParseSocksaddr(server.Addr().String()))
 	if err != nil {
 		t.Fatal(err)
@@ -535,6 +551,9 @@ func TestPlatformTFOInterfaceBindingFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise Linux interface binding even when the test host is Android.
+	// Network-handle binding is covered by TestPlatformTFONetworkBindingSnapshot.
+	dialer.androidTFO = false
 	conn, err := dialer.DialContext(ctx, "tcp", M.ParseSocksaddr("192.0.2.1:1"))
 	if err != nil {
 		t.Fatal(err)
