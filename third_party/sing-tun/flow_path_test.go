@@ -42,19 +42,21 @@ func TestForwardStagePathMTU(t *testing.T) {
 		target := netip.MustParseAddrPort("192.0.2.9:53")
 		w := &pathTestWriteback{mtu: tc.client}
 		d := NewForwardDispatcher(udpHistoryHandler{port: port}, udpHistoryWriteback{}, logger.NOP(), time.Minute, time.Minute)
+		t.Cleanup(d.Close)
 		d.NewStage(nil)
 		worker := d.NewStage(w).dispatcher
 		raw := pendingPacket(50000, []byte("path"))
 		parsed, ok := parseForwardPacket(raw)
 		require.True(t, ok)
 		key := parsed.flowKey()
+		worker.access.Lock()
 		handled, exhausted := worker.installVerdict(key, &parsed, raw, FlowVerdict{Action: ActionFlow, Port: port, Destination: target})
+		worker.access.Unlock()
 		require.True(t, handled)
 		require.False(t, exhausted)
 		require.Equal(t, key.source.Addr(), w.target)
 		require.Equal(t, target.Addr(), port.target)
 		require.Equal(t, tc.want, worker.table[key].flow.effectiveMTU)
-		d.Close()
 	}
 }
 
