@@ -38,6 +38,11 @@ type URLTestPreparer interface {
 	NewURLTestDialer(ctx context.Context) (N.Dialer, io.Closer, error)
 }
 
+type IPOnlyOutbound interface {
+	Outbound
+	IPOnly(metadata *InboundContext) bool
+}
+
 type FlowOutbound interface {
 	Outbound
 	tun.Port
