@@ -1,20 +1,28 @@
 package v2raygrpclite
 
 import (
-	"bytes"
 	"encoding/binary"
 	"io"
 	"math"
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestGunConnLargeDeclaredLength(t *testing.T) {
-	frame := binary.AppendUvarint(make([]byte, 6), math.MaxUint64)
+	// The gRPC envelope is complete, but the inner protobuf length is larger
+	// than an int. Read the available bytes without narrowing that length.
+	frame := binary.AppendUvarint([]byte{0, 0, 0, 0, 0, 0x0a}, math.MaxUint64)
 	frame = append(frame, "abc"...)
-	conn := newGunConn(io.NopCloser(bytes.NewReader(frame)), io.Discard, nil)
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(frame)-5))
+	local, peer := net.Pipe()
+	conn := newGunConn(local)
 	defer conn.Close()
+	go func() {
+		defer peer.Close()
+		peer.Write(frame)
+	}()
 	for _, expected := range []byte("abc") {
 		payload := make([]byte, 1)
 		n, err := conn.Read(payload)

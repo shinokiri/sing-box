@@ -24,13 +24,15 @@ import (
 // entry point used by TUN. The hosts resolver makes this independent of DNS
 // servers and a privileged TUN device.
 func TestUDPFlowFakeIPRouting(t *testing.T) {
-	for _, resolve := range []bool{true, false} {
-		t.Run(fmt.Sprintf("resolve=%t", resolve), func(t *testing.T) {
+	for _, test := range []struct {
+		name, resolveRule string
+	}{
+		{"resolve", `{"action":"resolve","server":"hosts"},`},
+		{"route_only", `{"action":"resolve","server":"hosts","route_only":true},`},
+		{"unresolved", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			ctx := include.Context(service.ContextWithDefaultRegistry(context.Background()))
-			resolveRule := ""
-			if resolve {
-				resolveRule = `{"action":"resolve","server":"hosts"},`
-			}
 			config := fmt.Sprintf(`{
 				"log":{"disabled":true},
 				"dns":{"servers":[
@@ -47,7 +49,7 @@ func TestUDPFlowFakeIPRouting(t *testing.T) {
 					{"domain":"a.test","action":"route","outbound":"snell","udp_timeout":"20s"},
 					{"action":"route","outbound":"vless","udp_timeout":"20s"}
 				]}
-			}`, resolveRule)
+			}`, test.resolveRule)
 			var options option.Options
 			require.NoError(t, json.UnmarshalContext(ctx, []byte(config), &options))
 			instance, err := box.New(box.Options{Context: ctx, Options: options})
@@ -64,7 +66,7 @@ func TestUDPFlowFakeIPRouting(t *testing.T) {
 					fake, err := store.Create(domain, ipv6)
 					require.NoError(t, err)
 					verdict := adapter.JudgeFlow(instance.Router(), adapter.InboundContext{Inbound: "tun", InboundType: C.TypeTun}, uint8(header.UDPProtocolNumber), source, netip.AddrPortFrom(fake, 443), nil)
-					if !resolve {
+					if test.resolveRule == "" {
 						require.Equal(t, tun.ActionReject, verdict.Action, "an unresolved Fake-IP must not enter the proxy association")
 						continue
 					}
