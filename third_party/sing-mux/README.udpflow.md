@@ -1,11 +1,10 @@
 # Local sing-mux patch
 
-Source: `github.com/sagernet/sing-mux` **v0.3.10-0.20261130041448-9cdc0254e52b**, pinned by sing-box v1.15.0-alpha.14.
-The Go sources, module files, and upstream license are copied unchanged except
-for `h2mux_conn.go` and `h2mux.go`.
+sing-box v1.15.0-beta.5 pins `github.com/sagernet/sing-mux` at **v0.3.10-0.20261223024355-29cb9368ad34**.
+Local changes cover the HTTP/2 client and server lifecycle and their regression tests.
 
 The VLESS TCP multiplex / UDP flow coexistence regression exposed a race
-between `httpConn.setup`, `Read`, and `Close`. `Read` now waits for response
+between `httpClientConn.setup`, `Read`, and `Close`. `Read` now waits for response
 publication; `Close` serializes with setup, unblocks a pending reader, and
 disposes of a response body that arrives after closure. No protocol changes.
 
@@ -37,3 +36,7 @@ new, unreviewed disagreements between upstream's core and test module pins.
 
 Alpha.14 also serializes HTTP/2 response setup with close. The fork wakes a
 pending reader immediately on close and disposes of a later response body.
+
+Beta.5 separates client and server connections. A client close also cancels
+its context, so close listeners and pending reads both unblock even if the
+response has yet to arrive.

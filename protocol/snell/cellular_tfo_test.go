@@ -13,7 +13,7 @@ func TestSnellCellularTFORejectsUnpairedConfiguration(t *testing.T) {
 		{Version: 4, AbstractSnellOutboundOptions: option.AbstractSnellOutboundOptions{CellularTFOCompat: true}},
 		{Version: 6, AbstractSnellOutboundOptions: option.AbstractSnellOutboundOptions{CellularTFOCompat: true}},
 		{Version: 6, AbstractSnellOutboundOptions: option.AbstractSnellOutboundOptions{CellularTFOCompat: true, HelloFraming: true}},
-		{Version: 6, AbstractSnellOutboundOptions: option.AbstractSnellOutboundOptions{CellularTFOCompat: true, HelloFraming: true, DialerOptions: option.DialerOptions{AbstractDialerOptions: option.AbstractDialerOptions{TCPFastOpen: true}, Detour: "another-outbound"}}},
+		{Version: 6, AbstractSnellOutboundOptions: option.AbstractSnellOutboundOptions{CellularTFOCompat: true, HelloFraming: true, DialerOptions: option.DialerOptions{AbstractDialerOptions: option.AbstractDialerOptions{TCPFastOpen: true}, Detour: option.OutboundReference{Tag: "another-outbound"}}}},
 	} {
 		_, err := NewOutbound(context.Background(), nil, nil, "test", options)
 		if err == nil || !strings.Contains(err.Error(), "cellular_tfo_compat") {

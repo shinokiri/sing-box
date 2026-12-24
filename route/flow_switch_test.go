@@ -57,7 +57,7 @@ func TestFlowSelectorSwitch(t *testing.T) {
 				b := &routeFlowPort{tag: "b", address: netip.MustParseAddr("127.0.0.2"), sent: make(chan []byte, 8)}
 				manager := &switchFlowManager{outbounds: map[string]adapter.Outbound{"a": a, "b": b}}
 				ctx := service.ContextWith[adapter.OutboundManager](context.Background(), manager)
-				makeSelector := func(tag string, tags []string, interrupt bool) *group.Selector {
+				makeSelector := func(tag string, tags []option.OutboundReference, interrupt bool) *group.Selector {
 					outbound, err := group.NewSelector(ctx, nil, logger.NOP(), tag, option.SelectorOutboundOptions{Outbounds: tags, Default: tags[0], InterruptExistConnections: interrupt})
 					require.NoError(t, err)
 					s := outbound.(*group.Selector)
@@ -71,9 +71,9 @@ func TestFlowSelectorSwitch(t *testing.T) {
 				if tc.nested {
 					selectedTag = "inner"
 				}
-				selector := makeSelector(selectedTag, []string{"a", "b"}, tc.interrupt)
+				selector := makeSelector(selectedTag, []option.OutboundReference{{Tag: "a"}, {Tag: "b"}}, tc.interrupt)
 				if tc.nested {
-					makeSelector("choice", []string{"inner"}, false)
+					makeSelector("choice", []option.OutboundReference{{Tag: "inner"}}, false)
 				}
 				router := &Router{ctx: ctx, logger: logger.NOP(), outbound: manager, dns: &retryFlowDNS{}, dnsTransport: flowDNSManager{}}
 				addFlowRules(t, router, `{"action":"route-options","udp_timeout":"5m"}`, `{"action":"route","outbound":"choice"}`)

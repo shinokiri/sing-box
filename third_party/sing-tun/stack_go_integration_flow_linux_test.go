@@ -3,7 +3,6 @@
 package tun
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -132,11 +131,11 @@ func TestGoKernelReceiveWindowUpdateLoss(t *testing.T) {
 			traffic.setFilter(server, nil)
 			server.SetReadDeadline(time.Now().Add(4 * time.Second))
 			_, err = io.ReadFull(server, data[available:])
-			if err != nil {
-				test.Fatal("recover Go receive window:", err)
+			if err == nil {
+				err = kernelCheckPayload(server, data, payload)
 			}
-			if !bytes.Equal(data, payload) {
-				test.Fatal("receive window recovery corrupted the stream")
+			if err != nil {
+				test.Fatal("receive window recovery:", err)
 			}
 			_, err = server.Read(data[:1])
 			if err != io.EOF {
@@ -228,7 +227,10 @@ func TestGoKernelSACKReneging(t *testing.T) {
 				client.SetReadDeadline(time.Now().Add(4 * time.Second))
 				data := make([]byte, len(payload))
 				n, err := io.ReadFull(client, data)
-				if err != nil || !bytes.Equal(data, payload) {
+				if err == nil {
+					err = kernelCheckPayload(client, data, payload)
+				}
+				if err != nil {
 					test.Fatalf("SACK reneging: received=%d/%d: %v", n, len(payload), err)
 				}
 				err = server.CloseWrite()
@@ -284,7 +286,7 @@ func TestGoKernelZeroWindowHalfClose(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
-			if len(payload) == 0 || server.sendUnacked.Load() != uint64(len(payload)+1) || (server.sendPermit.Load() &^ goPermitWindowBit) != server.sendUnacked.Load() {
+			if len(payload) == 0 || server.sendUnacked.Load() != uint64(len(payload)+1) || (server.sendPermit.Load()&^goPermitWindowBit) != server.sendUnacked.Load() {
 				test.Fatalf("window did not close after acknowledging all data: length=%d unacked=%d permit=%d", len(payload), server.sendUnacked.Load(), (server.sendPermit.Load() &^ goPermitWindowBit))
 			}
 			finAcknowledgement := func(event kernelTCPEvent) bool {
@@ -306,7 +308,10 @@ func TestGoKernelZeroWindowHalfClose(t *testing.T) {
 			}
 			data := make([]byte, len(payload))
 			_, err = io.ReadFull(client, data)
-			if err != nil || !bytes.Equal(data, payload) {
+			if err == nil {
+				err = kernelCheckPayload(client, data, payload)
+			}
+			if err != nil {
 				test.Fatalf("half-close data: %v", err)
 			}
 			traffic.await(test, server, "drop FIN acknowledgement at a closed receive window", func(flow kernelTCPFlow) bool {
@@ -416,7 +421,10 @@ func TestGoKernelWindowLimitedRecovery(t *testing.T) {
 				completed <- kernelIOResult{n: n + accepted, err: writeErr}
 			}()
 			data, err := io.ReadAll(client)
-			if err != nil || !bytes.Equal(data, payload) {
+			if err == nil {
+				err = kernelCheckPayload(client, data, payload)
+			}
+			if err != nil {
 				test.Fatalf("window-limited recovery: received=%d/%d accepted=%d: %v", len(data), len(payload), accepted, err)
 			}
 			select {
@@ -471,7 +479,10 @@ func TestGoKernelZeroWindow(t *testing.T) {
 			server.SetReadDeadline(time.Now().Add(time.Second))
 			uploadData := make([]byte, len(upload))
 			_, err = io.ReadFull(server, uploadData)
-			if err != nil || !bytes.Equal(uploadData, upload) {
+			if err == nil {
+				err = kernelCheckPayload(server, uploadData, upload)
+			}
+			if err != nil {
 				test.Fatalf("upload while download window is closed: %v", err)
 			}
 			rawConn, err := client.SyscallConn()
@@ -521,11 +532,11 @@ func TestGoKernelZeroWindow(t *testing.T) {
 			traffic.setFilter(server, nil)
 			client.SetReadDeadline(time.Now().Add(4 * time.Second))
 			_, err = io.ReadFull(client, data[unacked-1:])
-			if err != nil {
-				test.Fatal("recover lost window update:", err)
+			if err == nil {
+				err = kernelCheckPayload(client, data, payload)
 			}
-			if !bytes.Equal(data, payload) {
-				test.Fatal("zero-window recovery corrupted the stream")
+			if err != nil {
+				test.Fatal("zero-window recovery:", err)
 			}
 		})
 	}

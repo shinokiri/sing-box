@@ -1,7 +1,7 @@
 # Local sing-tun patches
 
-Upstream source: v0.9.7-0.20261210153315-5f062b671157, as required by
-sing-box v1.15.0-alpha.18 (d23e153a336c860df9c918ee823b22ce1f94bc38).
+The upstream source is v0.9.7-0.20261222125858-302c4921e72c, as required by
+sing-box v1.15.0-beta.5 (ec013e24c229f04e61fe99d8e93d50af51798e98).
 
 The fork retains bounded asynchronous first-flow routing, fixed DNS failure
 retry deadlines, writeback outside the flow-table lock, selector cancellation,
@@ -89,3 +89,7 @@ On a cold Ethernet memory TUN, learning the peer's MAC wakes active TCP dials
 that are waiting for ARP or IPv6 Neighbor Discovery. Their first on-wire SYN
 starts the normal TCP retransmission timer. The regression drops the first
 neighbor query on both IP versions and checks cancellation during discovery.
+
+Beta.5 shares peer discovery across Ethernet link implementations. The fork
+keeps the cancellation check before the first SYN and exercises the new
+buffer ownership contract in the memory TUN tests.

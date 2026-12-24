@@ -187,6 +187,8 @@ type ReturnWithUDPMapping interface {
 	UDPMapping(source netip.AddrPort) UDPMapping
 }
 
+const MaxReturnHeadroom = PacketOffset + OffloadOffset
+
 type Return interface {
 	ReturnHeadroom() int
 	ReturnPackets(packets [][]byte) [][]byte
