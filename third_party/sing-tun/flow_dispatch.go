@@ -3,6 +3,7 @@ package tun
 import (
 	"context"
 	"encoding/binary"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -1032,9 +1033,7 @@ func (d *ForwardDispatcher) maybeSweep(now int64) {
 	}
 	if d.tablePeak > mapShrinkThreshold && len(d.table) <= d.tablePeak/mapShrinkRatio {
 		table := make(map[flowKey]*flowEntry, len(d.table))
-		for key, entry := range d.table {
-			table[key] = entry
-		}
+		maps.Copy(table, d.table)
 		d.table = table
 		d.tablePeak = len(table)
 	}

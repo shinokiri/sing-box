@@ -42,3 +42,40 @@ func TestCloseInterruptsBlockedIO(t *testing.T) {
 		require.Error(t, <-writeDone)
 	})
 }
+
+func TestNotifyClose(t *testing.T) {
+	for _, initiator := range []string{"local", "peer"} {
+		t.Run(initiator, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, peer := net.Pipe()
+				defer peer.Close()
+				conn := NewConn(client, nil, ws.StateClientSide)
+				defer conn.Close()
+				notifications := make(chan struct{}, 3)
+				notify := func() { notifications <- struct{}{} }
+				conn.NotifyClose(notify)
+				conn.NotifyClose(notify)
+				synctest.Wait()
+				require.Empty(t, notifications)
+				if initiator == "peer" {
+					payload := ws.NewCloseFrameBody(ws.StatusNormalClosure, "")
+					require.NoError(t, ws.WriteFrame(peer, ws.NewCloseFrame(payload)))
+					reply, err := ws.ReadFrame(peer)
+					require.NoError(t, err)
+					require.Equal(t, ws.OpClose, reply.Header.OpCode)
+					require.True(t, reply.Header.Masked)
+					ws.Cipher(reply.Payload, reply.Header.Mask, 0)
+					require.Equal(t, payload, reply.Payload)
+				} else {
+					start := time.Now()
+					require.NoError(t, conn.Close())
+					require.Zero(t, time.Since(start))
+				}
+				synctest.Wait()
+				require.Len(t, notifications, 2)
+				conn.NotifyClose(notify)
+				require.Len(t, notifications, 3)
+			})
+		})
+	}
+}

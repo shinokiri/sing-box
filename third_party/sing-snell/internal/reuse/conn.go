@@ -1,6 +1,9 @@
 package reuse
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -18,10 +21,11 @@ type Conn struct {
 }
 
 type watch struct {
-	done chan struct{}
-	data [1]byte
-	n    int
-	err  error
+	state *atomic.Uint32
+	done  chan struct{}
+	data  [1]byte
+	n     int
+	err   error
 }
 
 func (w *watch) ended() bool {
@@ -47,26 +51,51 @@ func (c *Conn) Ready(state *atomic.Uint32, from State) bool {
 		c.access.Unlock()
 		return false
 	}
+	c.watchLocked().state = state
+	c.access.Unlock()
+	return true
+}
+
+// A prefetched response can complete a whole request without consuming the
+// previous watch. The idle pool and relay must share that one transport read.
+func (c *Conn) watchLocked() *watch {
 	if c.watch != nil {
-		// A buffered decoder can complete a whole request before it needs
-		// the pending transport read. Only one goroutine may own that byte.
-		c.access.Unlock()
-		return true
+		return c.watch
 	}
 	idle := &watch{done: make(chan struct{})}
 	c.watch = idle
-	c.access.Unlock()
 	go func() {
 		idle.n, idle.err = c.Conn.Read(idle.data[:])
 		c.access.Lock()
-		closed := c.watch == idle && state.CompareAndSwap(uint32(StateReady), uint32(StateClosed))
+		closed := c.watch == idle && idle.state != nil && idle.state.CompareAndSwap(uint32(StateReady), uint32(StateClosed))
 		close(idle.done)
 		c.access.Unlock()
 		if closed {
 			c.closeIdle()
 		}
 	}()
-	return true
+	return idle
+}
+
+func (c *Conn) notifyClose(ctx context.Context, cancel context.CancelFunc) {
+	c.access.Lock()
+	idle := c.watchLocked()
+	c.access.Unlock()
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-idle.done:
+		}
+		if idle.err == nil || ctx.Err() != nil {
+			return
+		}
+		if !errors.Is(idle.err, io.EOF) {
+			cancel()
+		} else if stop := N.NotifyClose(c.Conn, cancel); stop != nil {
+			context.AfterFunc(ctx, stop)
+		}
+	}()
 }
 
 func (c *Conn) closeIdle() {

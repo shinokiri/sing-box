@@ -1,6 +1,7 @@
 package mux
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -21,7 +22,10 @@ func (b *responseBody) Close() error {
 }
 
 func TestCloseBeforeResponse(t *testing.T) {
-	conn := newLateHTTPConn(io.Discard, func() {})
+	ctx, cancel := context.WithCancel(t.Context())
+	conn := &httpClientConn{httpConn: httpConn{writer: io.Discard}, create: make(chan struct{}), ctx: ctx, cancel: cancel}
+	notified := make(chan struct{})
+	conn.NotifyClose(func() { close(notified) })
 	done := make(chan error, 1)
 	go func() {
 		_, err := conn.Read(make([]byte, 1))
@@ -29,11 +33,6 @@ func TestCloseBeforeResponse(t *testing.T) {
 	}()
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
-	}
-	body := &responseBody{Reader: strings.NewReader("late response")}
-	conn.setup(body, nil)
-	if !body.closed.Load() {
-		t.Fatal("late response body was not closed")
 	}
 	select {
 	case err := <-done:
@@ -43,4 +42,15 @@ func TestCloseBeforeResponse(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Close did not unblock the pending reader")
 	}
+	select {
+	case <-notified:
+	case <-time.After(time.Second):
+		t.Fatal("Close did not notify the stream")
+	}
+	body := &responseBody{Reader: strings.NewReader("late response")}
+	conn.setup(body, nil)
+	if !body.closed.Load() {
+		t.Fatal("late response body was not closed")
+	}
+
 }

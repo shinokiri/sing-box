@@ -38,7 +38,13 @@ type timeoutOutboundManager struct {
 	outbound adapter.Outbound
 }
 
-func (m *timeoutOutboundManager) Outbound(string) (adapter.Outbound, bool) { return m.outbound, true }
+func (m *timeoutOutboundManager) BindReference(reference option.OutboundReference, tag *string) error {
+	return adapter.BindOutboundReference(context.Background(), reference, tag)
+}
+
+func (m *timeoutOutboundManager) Outbound(tag string) (adapter.Outbound, bool) {
+	return m.outbound, tag == "blocked"
+}
 
 // Use the public constructors and a context-bound detour. Virtual time checks
 // both shorter and longer user timeouts without waiting 30 seconds per test.
@@ -49,7 +55,7 @@ func TestOutboundFlowConnectTimeout(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					detour := &timeoutOutbound{elapsed: make(chan time.Duration, 1)}
 					ctx := service.ContextWith[adapter.OutboundManager](context.Background(), &timeoutOutboundManager{outbound: detour})
-					dialOptions := option.DialerOptions{Detour: "blocked"}
+					dialOptions := option.DialerOptions{Detour: option.OutboundReference{Tag: "blocked"}}
 					dialOptions.ConnectTimeout = badoption.Duration(timeout)
 					server := option.ServerOptions{Server: "127.0.0.1", ServerPort: 443}
 					var outbound adapter.Outbound

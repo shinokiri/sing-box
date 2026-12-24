@@ -25,11 +25,12 @@ import (
 // servers and a privileged TUN device.
 func TestUDPFlowFakeIPRouting(t *testing.T) {
 	for _, test := range []struct {
-		name, resolveRule string
+		name, resolveRule, outbound string
 	}{
-		{"resolve", `{"action":"resolve","server":"hosts"},`},
-		{"route_only", `{"action":"resolve","server":"hosts","route_only":true},`},
-		{"unresolved", ""},
+		{"resolve", `{"action":"resolve","server":"hosts"},`, `"snell"`},
+		{"selector_reference", `{"action":"resolve","server":"hosts"},`, `{"tag":"choice"}`},
+		{"route_only", `{"action":"resolve","server":"hosts","route_only":true},`, `"snell"`},
+		{"unresolved", "", `"snell"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := include.Context(service.ContextWithDefaultRegistry(context.Background()))
@@ -43,13 +44,14 @@ func TestUDPFlowFakeIPRouting(t *testing.T) {
 				],"final":"hosts"},
 				"outbounds":[
 					{"type":"snell","tag":"snell","server":"127.0.0.1","server_port":443,"version":6,"psk":"udp-flow-test-key","udp_flow":true},
+					{"type":"selector","tag":"choice","outbounds":[{"tag":"vless"},{"tag":"snell"}],"default":{"tag":"snell"}},
 					{"type":"vless","tag":"vless","server":"127.0.0.1","server_port":443,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811","udp_flow":true}
 				],
 				"route":{"rules":[%s
-					{"domain":"a.test","action":"route","outbound":"snell","udp_timeout":"20s"},
+					{"domain":"a.test","action":"route","outbound":%s,"udp_timeout":"20s"},
 					{"action":"route","outbound":"vless","udp_timeout":"20s"}
 				]}
-			}`, test.resolveRule)
+			}`, test.resolveRule, test.outbound)
 			var options option.Options
 			require.NoError(t, json.UnmarshalContext(ctx, []byte(config), &options))
 			instance, err := box.New(box.Options{Context: ctx, Options: options})

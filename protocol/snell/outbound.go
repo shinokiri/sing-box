@@ -60,7 +60,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if options.Version != 6 || !options.HelloFraming || !options.TCPFastOpen {
 			return nil, E.New("snell: cellular_tfo_compat requires version 6, hello_framing and tcp_fast_open")
 		}
-		if options.Detour != "" {
+		if options.Detour.Tag != "" {
 			return nil, E.New("snell: cellular_tfo_compat requires a direct connection to the paired relay")
 		}
 	}

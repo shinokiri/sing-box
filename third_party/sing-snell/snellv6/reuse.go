@@ -128,8 +128,21 @@ func (s *reuseSession) Read(p []byte) (int, error) {
 // Check after the first actual response so a deferred TFO dial has opened its socket.
 func (s *reuseSession) configureIdleReader() {
 	if _, measured, alive := reuse.TCPReceiveState(s.Conn); !measured && alive {
-		s.idleReader.Store(&reuse.Conn{Conn: s.Conn, OnIdleClose: s.releaseClosedTransport})
+		s.ensureIdleReader()
 	}
+}
+
+// Ordinary TCP sessions use TCP_INFO for idle health. A half-closed
+// relay also needs a reader to notify it when the physical transport ends.
+func (s *reuseSession) ensureIdleReader() *reuse.Conn {
+	if reader := s.idleReader.Load(); reader != nil {
+		return reader
+	}
+	reader := &reuse.Conn{Conn: s.Conn, OnIdleClose: s.releaseClosedTransport}
+	if s.idleReader.CompareAndSwap(nil, reader) {
+		return reader
+	}
+	return s.idleReader.Load()
 }
 
 func (s *reuseSession) setReady(from reuse.State) bool {
@@ -211,7 +224,7 @@ func (s *reuseSession) markReady() {
 	}
 }
 
-func (s *reuseSession) startDrain() {
+func (s *reuseSession) startDrain(readState *reuse.ReadState) {
 	if s.closeIdle() {
 		s.Close()
 		return
@@ -225,10 +238,10 @@ func (s *reuseSession) startDrain() {
 	if s.urlTest == nil && !s.client.pool.MoveToPool(s, reuse.StateWaiting, true) {
 		return
 	}
-	go s.drain()
+	readState.Handoff(s.drain)
 }
 
-func (s *reuseSession) drain() {
+func (s *reuseSession) drain(err error) {
 	if s.urlTest == nil {
 		defer s.client.pool.DrainDone()
 	}
@@ -238,7 +251,10 @@ func (s *reuseSession) drain() {
 	defer s.receive.end(s.releaseReader)
 	var discarded int
 	for {
-		record, err := s.reader.NextRecord()
+		var record *buf.Buffer
+		if err == nil {
+			record, err = s.reader.NextRecord()
+		}
 		if errors.Is(err, io.EOF) {
 			s.markReady()
 			return
@@ -273,9 +289,8 @@ type reuseConn struct {
 	replyRead        atomic.Bool
 	readWaitOptions  N.ReadWaitOptions
 	closed           atomic.Bool
-	readActionCount  atomic.Int32
+	readState        reuse.ReadState
 	writeActionCount atomic.Int32
-	readClosed       atomic.Bool
 }
 
 func (c *reuseConn) readResponse() error {
@@ -305,99 +320,53 @@ func (c *reuseConn) readResponse() error {
 }
 
 func (c *reuseConn) Read(p []byte) (int, error) {
+	if err := c.readState.Begin(); err != nil {
+		return 0, err
+	}
 	if !c.session.receive.begin() {
+		c.readState.End(net.ErrClosed)
 		return 0, net.ErrClosed
 	}
 	defer c.session.receive.end(c.session.releaseReader)
-	if c.closed.Load() {
-		return 0, net.ErrClosed
-	}
-	if c.readClosed.Load() {
-		return 0, io.EOF
-	}
-	c.readActionCount.Add(1)
-	defer c.readActionCount.Add(-1)
-	if c.closed.Load() {
-		return 0, net.ErrClosed
-	}
+	var n int
 	err := c.readResponse()
-	if err != nil {
-		return 0, err
+	if err == nil {
+		n, err = c.session.reader.Read(p)
 	}
-	var discarded int
-	for {
-		n, err := c.session.reader.Read(p)
-		if c.closed.Load() {
-			discarded += n
-			if errors.Is(err, io.EOF) {
-				c.readClosed.Store(true)
-				c.session.markReady()
-				return 0, err
-			}
-			if err != nil {
-				c.session.Close()
-				return 0, err
-			}
-			if discarded >= reuse.WaitingDiscardLimit {
-				c.session.Close()
-				return 0, E.New("snell: read too much data after client EOF")
-			}
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			c.readClosed.Store(true)
-		}
-		return n, err
-	}
+	c.readState.End(err)
+	return n, err
 }
 
 func (c *reuseConn) ReadBuffer(buffer *buf.Buffer) error {
+	if err := c.readState.Begin(); err != nil {
+		return err
+	}
 	if !c.session.receive.begin() {
+		c.readState.End(net.ErrClosed)
 		return net.ErrClosed
 	}
 	defer c.session.receive.end(c.session.releaseReader)
-	if c.closed.Load() {
-		return net.ErrClosed
-	}
-	if c.readClosed.Load() {
-		return io.EOF
-	}
-	c.readActionCount.Add(1)
-	defer c.readActionCount.Add(-1)
-	if c.closed.Load() {
-		return net.ErrClosed
-	}
 	err := c.readResponse()
-	if err != nil {
-		return err
-	}
-	var discarded int
-	for {
-		bufferLen := buffer.Len()
+	if err == nil {
 		err = c.session.reader.ReadBuffer(buffer)
-		if c.closed.Load() {
-			discarded += buffer.Len() - bufferLen
-			buffer.Truncate(bufferLen)
-			if errors.Is(err, io.EOF) {
-				c.readClosed.Store(true)
-				c.session.markReady()
-				return err
-			}
-			if err != nil {
-				c.session.Close()
-				return err
-			}
-			if discarded >= reuse.WaitingDiscardLimit {
-				c.session.Close()
-				return E.New("snell: read too much data after client EOF")
-			}
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			c.readClosed.Store(true)
-		}
-		return err
 	}
+	c.readState.End(err)
+	return err
+}
+
+func (c *reuseConn) NotifyClose(callback func()) {
+	c.readState.NotifyCloseWithReader(c.session.ensureIdleReader(), c.nextRecord, callback)
+}
+
+func (c *reuseConn) nextRecord() (*buf.Buffer, error) {
+	if !c.session.receive.begin() {
+		return nil, net.ErrClosed
+	}
+	defer c.session.receive.end(c.session.releaseReader)
+	if err := c.readResponse(); err != nil {
+		return nil, err
+	}
+	return c.session.reader.NextRecord()
 }
 
 func (c *reuseConn) writeRequest(payload []byte) error {
@@ -596,7 +565,8 @@ func (c *reuseConn) Close() error {
 		c.deadlineAccess.Lock()
 		c.closed.Store(true)
 		c.deadlineAccess.Unlock()
-		if c.writeActionCount.Load() > 0 || !c.replyRead.Load() {
+		ended, reusable := c.readState.Finish()
+		if !reusable || c.writeActionCount.Load() > 0 || !c.replyRead.Load() {
 			c.session.Release(false)
 			return
 		}
@@ -630,37 +600,11 @@ func (c *reuseConn) Close() error {
 		if c.session.urlTest != nil {
 			c.session.Conn.SetWriteDeadline(time.Time{})
 		}
-		if c.readClosed.Load() {
+		if ended {
 			c.session.Release(true)
 			return
 		}
-		if c.session.closeIdle() {
-			c.session.Close()
-			return
-		}
-		// Surge 6.7.0 (11520): SNConnectorV4::readServerEOFIfNotInReadState: starts waiting-state EOF
-		// reads when _socketReadActionCounter is 0.
-		if c.readActionCount.Load() > 0 {
-			if !c.session.state.CompareAndSwap(uint32(reuse.StateActive), uint32(reuse.StateWaiting)) {
-				if reuse.State(c.session.state.Load()) != reuse.StateClosed {
-					c.session.Close()
-				}
-				return
-			}
-			poolState := reuse.StateWaiting
-			if c.readClosed.Load() {
-				c.session.markReady()
-				poolState = reuse.StateReady
-			}
-			if c.session.urlTest != nil {
-				return
-			}
-			if !c.session.client.pool.MoveToPool(c.session, poolState, false) {
-				return
-			}
-			return
-		}
-		c.session.startDrain()
+		c.session.startDrain(&c.readState)
 	})
 	return c.closeErr
 }
@@ -716,53 +660,21 @@ func (w *reuseReadWaiter) InitializeReadWaiter(options N.ReadWaitOptions) (needC
 }
 
 func (w *reuseReadWaiter) WaitReadBuffer() (*buf.Buffer, error) {
+	if err := w.conn.readState.Begin(); err != nil {
+		return nil, err
+	}
 	if !w.conn.session.receive.begin() {
+		w.conn.readState.End(net.ErrClosed)
 		return nil, net.ErrClosed
 	}
 	defer w.conn.session.receive.end(w.conn.session.releaseReader)
-	if w.conn.closed.Load() {
-		return nil, net.ErrClosed
-	}
-	if w.conn.readClosed.Load() {
-		return nil, io.EOF
-	}
-	w.conn.readActionCount.Add(1)
-	defer w.conn.readActionCount.Add(-1)
-	if w.conn.closed.Load() {
-		return nil, net.ErrClosed
-	}
+	var buffer *buf.Buffer
 	err := w.conn.readResponse()
-	if err != nil {
-		return nil, err
+	if err == nil {
+		buffer, err = w.conn.session.reader.WaitReadBuffer()
 	}
-	var discarded int
-	for {
-		buffer, err := w.conn.session.reader.WaitReadBuffer()
-		if w.conn.closed.Load() {
-			if buffer != nil {
-				discarded += buffer.Len()
-				buffer.Release()
-			}
-			if errors.Is(err, io.EOF) {
-				w.conn.readClosed.Store(true)
-				w.conn.session.markReady()
-				return nil, err
-			}
-			if err != nil {
-				w.conn.session.Close()
-				return nil, err
-			}
-			if discarded >= reuse.WaitingDiscardLimit {
-				w.conn.session.Close()
-				return nil, E.New("snell: read too much data after client EOF")
-			}
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			w.conn.readClosed.Store(true)
-		}
-		return buffer, err
-	}
+	w.conn.readState.End(err)
+	return buffer, err
 }
 
 func (c *reuseConn) FrontHeadroom() int {
@@ -821,7 +733,7 @@ func (c *reuseConn) RemoteAddr() net.Addr {
 }
 
 type serverReuseSession[U comparable] struct {
-	net.Conn
+	*reuse.Conn
 	service      *Service
 	multiService *MultiService[U]
 	reader       reuse.RecordReader
@@ -907,7 +819,8 @@ func (s *serverReuseSession[U]) Serve(ctx context.Context, source M.Socksaddr, o
 		if serverConn.aborted.Load() {
 			return nil
 		}
-		if !serverConn.readClosed.Load() {
+		err = serverConn.readState.Wait()
+		if !errors.Is(err, io.EOF) {
 			// snell-server v6.0.0b4: after writing the EOF packet, FUN_00141bc0 keeps
 			// consuming client records (forwarding them into the still writable
 			// outgoing socket) until the zero chunk reaches FUN_001419e0 ->
@@ -915,7 +828,7 @@ func (s *serverReuseSession[U]) Serve(ctx context.Context, source M.Socksaddr, o
 			// next record is parsed as a request. The handler has already released
 			// the upstream, so discard instead, capped like the client waiting state.
 			var discarded int
-			for {
+			for err == nil {
 				var drainRecord *buf.Buffer
 				drainRecord, err = s.reader.NextRecord()
 				if err != nil {
@@ -958,7 +871,7 @@ type serverReuseConn[U comparable] struct {
 	closeWriteErr error
 	closeOnce     sync.Once
 	closeErr      error
-	readClosed    atomic.Bool
+	readState     reuse.ReadState
 	aborted       atomic.Bool
 	replyWritten  bool
 	writeClosed   bool
@@ -1032,25 +945,25 @@ func (c *serverReuseConn[U]) writeErrorResponse(code byte, message string) error
 }
 
 func (c *serverReuseConn[U]) Read(p []byte) (int, error) {
-	if c.readClosed.Load() {
-		return 0, io.EOF
+	if err := c.readState.Begin(); err != nil {
+		return 0, err
 	}
 	n, err := c.session.reader.Read(p)
-	if errors.Is(err, io.EOF) {
-		c.readClosed.Store(true)
-	}
+	c.readState.End(err)
 	return n, err
 }
 
 func (c *serverReuseConn[U]) ReadBuffer(buffer *buf.Buffer) error {
-	if c.readClosed.Load() {
-		return io.EOF
+	if err := c.readState.Begin(); err != nil {
+		return err
 	}
 	err := c.session.reader.ReadBuffer(buffer)
-	if errors.Is(err, io.EOF) {
-		c.readClosed.Store(true)
-	}
+	c.readState.End(err)
 	return err
+}
+
+func (c *serverReuseConn[U]) NotifyClose(callback func()) {
+	c.readState.NotifyClose(c.session.Conn, c.session.reader, callback)
 }
 
 func (c *serverReuseConn[U]) Write(p []byte) (int, error) {
@@ -1168,7 +1081,8 @@ func (c *serverReuseConn[U]) Close() error {
 	c.closeOnce.Do(func() {
 		// The handler may close this side while its peer copy is still reading.
 		// onClose owns completion and runs only after both copy directions exit.
-		if !c.access.TryLock() {
+		_, reusable := c.readState.Finish()
+		if !reusable || !c.access.TryLock() {
 			c.aborted.Store(true)
 			c.closeErr = c.session.Conn.Close()
 			return
@@ -1190,13 +1104,11 @@ func (c *serverReuseConn[U]) InitializeReadWaiter(options N.ReadWaitOptions) (ne
 }
 
 func (c *serverReuseConn[U]) WaitReadBuffer() (*buf.Buffer, error) {
-	if c.readClosed.Load() {
-		return nil, io.EOF
+	if err := c.readState.Begin(); err != nil {
+		return nil, err
 	}
 	buffer, err := c.session.reader.WaitReadBuffer()
-	if errors.Is(err, io.EOF) {
-		c.readClosed.Store(true)
-	}
+	c.readState.End(err)
 	return buffer, err
 }
 

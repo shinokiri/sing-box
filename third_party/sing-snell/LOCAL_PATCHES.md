@@ -1,6 +1,7 @@
 # Local URLTest session handoff
 
-Upstream: v0.0.0-20261130040758-408285b2f496. Files are copied from the upstream Go module archive. Local changes cover the exclusive URLTest session handoff and shared idle-pool retention policy described below.
+The upstream version is v0.0.0-20261222102955-6be4ed9421fb. The local changes include
+the exclusive URLTest session handoff and shared idle-pool retention policy.
 
 URLTestDialer owns one physical Snell v6 session for exactly two logical requests. The first is the existing HTTP warmup; the second waits for its server EOF before reusing the same transport. The reserved session is never inserted into the shared pool, so background traffic cannot consume it between requests. It is closed when the probe finishes or fails.
 
@@ -59,3 +60,11 @@ Wrapped-socket regressions cover the trackedConn/slowOpenConn syscall behavior,
 and benchmarks separately measure ordinary and wrapped pool checkout.
 A close racing after checkout can still fail the current request; the change
 prevents reuse of a transport already known to be closed.
+
+# Relay close notifications
+
+The relay and the pool share a pending transport read after a logical EOF.
+The relay can start watching while a response is still being read. A watcher
+waits for the active read outside the handoff lock. In v4 and v6 the watcher
+also handles a first reply that has yet to arrive. In v6 it holds a reference
+to the receive buffers during each read, including setup of the decoder.

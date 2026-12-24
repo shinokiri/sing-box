@@ -43,14 +43,14 @@ func ethernetTestPair(t *testing.T, source netip.Prefix, forward func(header.Eth
 		defer buf.ReleaseMulti(frames)
 		for _, frame := range frames {
 			if forward(header.Ethernet(frame.Bytes())) {
-				serverTun.WaitWritePackets([][]byte{frame.Bytes()})
+				serverTun.WaitWriteBuffers([]*buf.Buffer{buf.As(bytes.Clone(frame.Bytes()))})
 			}
 		}
 	}})
 	serverTun = NewMemoryTun(MemoryTunOptions{MTU: 1500, Ethernet: true, Outbound: func(frames []*buf.Buffer) {
 		defer buf.ReleaseMulti(frames)
 		for _, frame := range frames {
-			clientTun.WaitWritePackets([][]byte{frame.Bytes()})
+			clientTun.WaitWriteBuffers([]*buf.Buffer{buf.As(bytes.Clone(frame.Bytes()))})
 		}
 	}})
 	server = startEthernetTestStack(t, serverTun, netip.PrefixFrom(source.Addr().Next(), source.Bits()))
@@ -163,7 +163,7 @@ func TestGoMemoryEthernetCanceledDial(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("dial did not honor cancellation")
 	}
-	if err := serverTun.WaitWritePackets([][]byte{request}); err != nil {
+	if err := serverTun.WaitWriteBuffers([]*buf.Buffer{buf.As(request)}); err != nil {
 		t.Fatal(err)
 	}
 	activeCtx, stop := context.WithTimeout(t.Context(), 3*time.Second)

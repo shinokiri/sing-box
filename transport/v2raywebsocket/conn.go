@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -28,34 +29,61 @@ type WebsocketConn struct {
 	reader         *wsutil.Reader
 	controlHandler wsutil.FrameHandlerFunc
 	remoteAddr     net.Addr
+	closed         atomic.Bool
+	drainOnce      sync.Once
+	drainContext   context.Context
 }
 
 func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn {
+	c := &WebsocketConn{
+		Conn:       conn,
+		state:      state,
+		remoteAddr: remoteAddr,
+		Writer:     NewWriter(conn, state),
+	}
 	defaultControlHandler := wsutil.ControlFrameHandler(conn, state)
-	controlHandler := func(header ws.Header, reader io.Reader) error {
+	c.controlHandler = func(header ws.Header, reader io.Reader) error {
 		if header.Length > ws.MaxControlFramePayloadSize {
 			return ws.ErrProtocolControlPayloadOverflow
 		}
+		if header.OpCode == ws.OpClose && !c.beginClose() {
+			return wsutil.ControlFrameHandler(io.Discard, state)(header, reader)
+		}
 		return defaultControlHandler(header, reader)
 	}
-	return &WebsocketConn{
-		Conn:  conn,
-		state: state,
-		reader: &wsutil.Reader{
-			Source:          conn,
-			State:           state,
-			SkipHeaderCheck: !debug.Enabled,
-			OnIntermediate:  controlHandler,
-		},
-		controlHandler: controlHandler,
-		remoteAddr:     remoteAddr,
-		Writer:         NewWriter(conn, state),
+	c.reader = &wsutil.Reader{
+		Source:          conn,
+		State:           state,
+		SkipHeaderCheck: !debug.Enabled,
+		OnIntermediate:  c.controlHandler,
 	}
+	return c
+}
+
+func (c *WebsocketConn) NotifyClose(callback func()) {
+	if c.closed.Load() {
+		callback()
+		return
+	}
+	c.drainOnce.Do(func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.drainContext = ctx
+		go func() {
+			io.Copy(io.Discard, c)
+			cancel()
+		}()
+	})
+	context.AfterFunc(c.drainContext, callback)
+}
+
+func (c *WebsocketConn) beginClose() bool {
+	return !c.closed.Swap(true) && c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout)) == nil
 }
 
 func (c *WebsocketConn) Close() error {
-	// net.Conn.Close must interrupt pending I/O. Writing a close frame here
-	// waits for an unresponsive peer and races with the active frame writer.
+	// A local Close must interrupt blocked reads and writes immediately. The
+	// control handler still acknowledges a close initiated by the peer.
+	c.closed.Store(true)
 	return c.Conn.Close()
 }
 
@@ -63,33 +91,27 @@ func (c *WebsocketConn) Read(b []byte) (n int, err error) {
 	var header ws.Header
 	for {
 		n, err = c.reader.Read(b)
-		if n > 0 {
-			err = nil
-			return
+		if n > 0 || err == nil {
+			return n, nil
 		}
 		if !E.IsMulti(err, io.EOF, wsutil.ErrNoFrameAdvance) {
-			err = wrapWsError(err)
-			return
+			break
 		}
-		header, err = wrapWsError0(c.reader.NextFrame())
+		header, err = c.reader.NextFrame()
 		if err != nil {
-			return
+			break
 		}
 		if header.OpCode.IsControl() {
-			err = wrapWsError(c.controlHandler(header, c.reader))
-			if err != nil {
-				return
-			}
-			continue
+			err = c.controlHandler(header, c.reader)
+		} else if header.OpCode&ws.OpBinary == 0 {
+			err = c.reader.Discard()
 		}
-		if header.OpCode&ws.OpBinary == 0 {
-			err = wrapWsError(c.reader.Discard())
-			if err != nil {
-				return
-			}
-			continue
+		if err != nil {
+			break
 		}
 	}
+	c.closed.Store(true)
+	return 0, wrapWsError(err)
 }
 
 func (c *WebsocketConn) Write(p []byte) (n int, err error) {
