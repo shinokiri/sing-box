@@ -237,13 +237,48 @@ class SnapshotMergeTest(unittest.TestCase):
         self.assertEqual((directory / "patched.go").read_text(), "fork module fix\n")
         self.assertEqual((directory / "upstream.go").read_text(), "upstream new\n")
 
+    def test_release_handoff_restores_tested_merge_without_running_it(self):
+        import egress_handoff as handoff
+        self.prepare()
+        path = self.root / "udpflow-source.json"
+        state = json.loads(path.read_bytes())
+        bundle = self.root / "handoff"
+        with contextlib.chdir(self.fork):
+            handoff.handoff(True, bundle, path, self.selected, self.base)
+        clean = self.root / "clean-runner"
+        self.git("clone", "--no-local", str(self.fork), str(clean), cwd=self.root)
+        self.git("checkout", "--detach", self.base, cwd=clean)
+        meta = clean / "dist/android/SFA-version-metadata.json"
+        meta.parent.mkdir(parents=True)
+        record = dict(self.selected, core_commit=state["commit"], version_name=state["version"], version_code=1000001,
+                      android_patch_sha256=handoff.sha(clean / ".github/android-udpflow.patch"))
+        meta.write_text(json.dumps(record))
+        new_state = self.root / "imported.json"
+        with contextlib.chdir(clean), patch.dict(os.environ, GITHUB_RUN_NUMBER="1"):
+            handoff.handoff(False, bundle, new_state, self.selected, self.base)
+            self.assertEqual(json.loads(new_state.read_bytes()), state)
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=clean), self.base)
+            for key in ("upstream_commit", "android_client_commit", "version_code", "android_patch_sha256"):
+                meta.write_text(json.dumps({**record, key: "unexpected"}))
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "tested sources"):
+                    handoff.handoff(False, bundle, new_state, self.selected, self.base)
+
     def test_publish_advances_only_the_tested_base_and_never_overwrites_public_release(self):
         self.prepare()
         state = json.loads((self.root / "udpflow-source.json").read_text())
         distribution = self.fork / "dist/android"
         distribution.mkdir(parents=True)
         metadata = {"core_commit": state["commit"], "version_name": state["version"], "upstream_commit": state["upstream_commit"], "android_client_commit": state["android_client_commit"]}
+        # Check a local fixture before mocking remote publication.
+        from zipfile import ZipFile
+        import egress_release as gate
+        apk = distribution / ("SFA-" + state["version"] + "-arm64-v8a.apk")
+        with ZipFile(apk, "w") as z:
+            z.writestr("lib/arm64-v8a/libbox.so", b"app protection: unexpected outbound SaveAppEgressSelection")
+            z.writestr("classes.dex", b"sfa-hold-v2 guard_api sfa-check-v2 snell_pins SFA-GUARD-2")
+        metadata.update(guard_api=2, unsigned_sha256="e" * 64, apk_sha256=gate.sha(apk), version_code=1000001, min_sdk=36)
         (distribution / "SFA-version-metadata.json").write_text(json.dumps(metadata))
+        (distribution / "SHA256SUMS").write_text(gate.checksums(distribution, apk))
         for remote, public, error in ((self.base, False, None), (state["commit"], False, None), ("f" * 40, False, "changed during"), (self.base, True, "cannot be overwritten")):
             with self.subTest(remote=remote, public=public):
                 commands = []

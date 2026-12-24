@@ -23,6 +23,11 @@ type processCacheEntry struct {
 }
 
 func (r *Router) findProcessInfoCached(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort, level process.FindLevel) (*adapter.ConnectionOwner, error) {
+	// Another app can reuse a recently released tuple. A stale positive hit could
+	// assign a guarded flow to an ordinary UID. Ask Android for every new decision.
+	if r.freshOwner {
+		return process.FindProcessInfo(r.processSearcher, ctx, network, source, destination, level)
+	}
 	key := processCacheKey{
 		Network:     network,
 		Source:      source,

@@ -27,6 +27,7 @@
   "platforms": [
     {
       "id": "android-main",
+      "tags_append": ["with_app_egress"],
       "type": "android",
       "min_sdk": 35,
       "ndk_version": "29.0.14206865",

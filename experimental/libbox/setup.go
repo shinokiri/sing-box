@@ -22,6 +22,7 @@ import (
 
 var (
 	sBasePath                string
+	sAppEgressPath           string
 	sWorkingPath             string
 	sTempPath                string
 	sUserID                  int
@@ -48,6 +49,7 @@ func init() {
 
 type SetupOptions struct {
 	BasePath                string
+	AppEgressPath           string
 	WorkingPath             string
 	TempPath                string
 	FixAndroidStack         bool
@@ -70,6 +72,7 @@ func applySetupOptions(options SetupOptions) {
 		invalidateLeakReports()
 	}
 	sBasePath = options.BasePath
+	sAppEgressPath = options.AppEgressPath
 	sWorkingPath = options.WorkingPath
 	sTempPath = options.TempPath
 

@@ -10,6 +10,7 @@ import (
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/appegress"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/include"
@@ -36,6 +37,9 @@ func baseContext(platformInterface PlatformInterface) context.Context {
 		}
 	}
 	ctx := context.Background()
+	if useAppEgressStore {
+		ctx = appegress.WithSelections(ctx, appegress.Store(sAppEgressPath))
+	}
 	ctx = filemanager.WithDefault(ctx, sWorkingPath, sTempPath, sUserID, sGroupID)
 	return box.Context(ctx, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(), dnsRegistry, include.ServiceRegistry(), include.CertificateProviderRegistry())
 }
@@ -57,6 +61,9 @@ func CheckConfig(configContent string) error {
 	ctx := baseContext(nil)
 	options, err := parseConfig(ctx, configContent)
 	if err != nil {
+		return err
+	}
+	if _, err = appegress.Apply(ctx, &options); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)

@@ -1,0 +1,32 @@
+# Android app routing protection
+
+The ARM64 VPN client offers an optional local choice of apps and relays. A fresh installation follows its ordinary profile. A previous installation with a saved selection keeps its app and relay choices.
+
+## Setup
+
+1. Select a working VPN profile. Stop the VPN, open **App settings → App routing protection** and select **Choose apps and relays**.
+2. Select the apps to protect and at least one Snell v6 relay. Only nodes with a literal IP, a port and no detour are eligible. The app recognizes each relay by address and port. The label can change.
+3. Select **Save and enable** and start the VPN. Check the status on the same card. The selector for protected traffic can switch between available selected nodes independently of the ordinary selector.
+
+Use **Turn off** after stopping the VPN to return to ordinary routing. This keeps the previous selection. Profile changes never overwrite it. Removing an app, reinstalling one with a new Android UID or changing relay addresses may require editing the selection. On save, the editor refreshes the UIDs from Android and rechecks the current profile. Shared UIDs also share the protection boundary.
+
+## What is checked
+
+- Startup and reload validate the effective TUN configuration, including Android per-app overrides. The implementation requires one auto-routed TUN without conflicting exclusions. Bypass is disabled while protection is enabled.
+- The profile remains the source of route and DNS restrictions. The protected branch applies restrictive rules conservatively, including direct destinations, bypasses, negative DNS answers and rejects, before allowing a relay. It can block a destination even if an earlier permissive rule would ordinarily match it. Removing a block from the profile can remove it for protected apps too. No second copy of the domain lists is maintained.
+- Local and private destinations are rejected for protected traffic. Port 53 is intercepted by the VPN. DNS can use the profile's FakeIP server for A and AAAA. Other eligible lookups use the profile's default UDP resolver with a literal address through the protected selector. Local resolvers and unsupported defaults cannot substitute for that path.
+- A relay that disappears or changes address is omitted. If no eligible relay or DNS transport remains, protected traffic is rejected and the live status is unavailable. Other identified apps retain their profile routes. Incompatible tunnel settings and damaged local state can prevent a VPN start.
+- TCP, UDP and the fast UDP path check the actual outbound chain. Unknown owners, Android DNS brokers and isolated processes are treated conservatively, which can affect some traffic of other apps.
+- A running VPN can answer a local Android service diagnostic for a specific package and UID. This checks live state against the current selection and can defer in-app updates during a short protected session. A stopped service, a configuration preview or a profile with no eligible path cannot provide a positive result.
+
+This feature covers traffic entering this VPN. It cannot prevent an app from reading Android interface metadata, sending data inside permitted requests or connecting while outside the VPN. A live result indicates that a usable route was constructed. It does not test Internet availability, determine the public address behind a relay or attest to a remote service. Use appropriate Android VPN restrictions to cover downtime.
+
+## Release procedure
+
+The original Android signing identity and increasing version codes are sufficient. There are no additional approval keys, receipt assets or profile imports. An earlier client that expects a signed receipt needs a one-time manual APK update.
+
+Pull requests check the Android patch, release logic and routing tests without packaging an APK. A publishable revision on `udpflow-testing` builds one unsigned ARM64 APK. A separate job checks the source pins, patch digest and run number before signing that artifact. The release metadata records both the unsigned and signed APK digests.
+
+The build and signing jobs are isolated. Only the signing step receives the existing Android signing settings. Before publication, verify the source revision, release name and code, Android package, the SFA-GUARD-2 marker in the application manifest, certificate, native libraries, alignment and tests. Publish the signed APK, SFA-version-metadata.json and SHA256SUMS. The metadata includes the signed APK digest and guard_api 2. The updater checks a read-only snapshot of the downloaded APK before it requests a VPN stop. A version bump or metadata claim alone cannot replace the Android package checks.
+
+Keep private profiles and signing credentials out of the repository and release artifacts.

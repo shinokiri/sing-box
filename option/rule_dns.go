@@ -135,6 +135,8 @@ func (m DNSRuleMatchResponse) DescribeSchema(builder schema.Builder) (*schema.No
 }
 
 type RawDefaultDNSRule struct {
+	// Installed by the client after parsing. Profiles cannot declare or override this condition.
+	AppScope                 *AppScope                                                                   `json:"-"`
 	Inbound                  badoption.Listable[string]                                                  `json:"inbound,omitempty" reference:"inbound"`
 	IPVersion                int                                                                         `json:"ip_version,omitempty" enum:"4,6"`
 	QueryType                badoption.Listable[DNSQueryType]                                            `json:"query_type,omitempty"`

@@ -1,3 +1,14 @@
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 8bff3d3dcb2ef84c780369249855c8b774f6b105..4553456384510c8a40e2968312ee9079de7e9648 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -23,3 +23,6 @@
+ -keep class com.itsaky.androidide.treesitter.** { *; }
+ -keep class io.nekohasekai.sfa.xposed.XposedInit* { *; }
+ -keep class io.nekohasekai.sfa.vendor.ShizukuPrivilegedService { public <init>(); }
++
++# Preserve the pure verifier so signed releases can be tested directly on ART.
++-keep class io.nekohasekai.sfa.update.ReleaseProof { *; }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
 index 2c89b4b79b525be6ef0cf17ab77d5f8aecb1a87f..bae2560134ea51ea0817342576f323e2f8119dd7 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
@@ -35,18 +46,19 @@ index 2c89b4b79b525be6ef0cf17ab77d5f8aecb1a87f..bae2560134ea51ea0817342576f323e2
 +internal fun cachedApkForUrl(file: File?, cachedUrl: String, requestedUrl: String): File? =
 +    file?.takeIf { cachedUrl == requestedUrl && it.isFile && it.length() > 0 }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
-index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006babf7b540 100644
+index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295c9c5b2a2 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
-@@ -1,7 +1,5 @@
+@@ -1,7 +1,6 @@
  package io.nekohasekai.sfa.vendor
 
 -import android.os.Build
 -import io.nekohasekai.libbox.compareSemver
++import io.nekohasekai.sfa.update.ReleaseProof
  import io.nekohasekai.libbox.newHTTPClient
  import io.nekohasekai.sfa.BuildConfig
  import io.nekohasekai.sfa.update.UpdateInfo
-@@ -14,7 +12,8 @@ import java.io.Closeable
+@@ -14,7 +13,8 @@ import java.io.Closeable
 
  class GitHubUpdateChecker : Closeable {
      companion object {
@@ -56,7 +68,7 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
          private const val METADATA_FILENAME = "SFA-version-metadata.json"
      }
 
-@@ -25,14 +24,14 @@ class GitHubUpdateChecker : Closeable {
+@@ -25,14 +25,14 @@ class GitHubUpdateChecker : Closeable {
 
      private val json = Json { ignoreUnknownKeys = true }
 
@@ -79,7 +91,7 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
              request.setHeader("Accept", "application/vnd.github+json")
              val token = githubToken.trim()
              if (token.isNotEmpty()) {
-@@ -41,35 +40,6 @@ class GitHubUpdateChecker : Closeable {
+@@ -41,38 +41,9 @@ class GitHubUpdateChecker : Closeable {
              request.setUserAgent(HTTPClient.userAgent)
              checkNotNull(request.execute()).use { it.getContent() }
          }
@@ -114,8 +126,12 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
 -    }
 
      private fun downloadMetadata(release: GitHubRelease): VersionMetadata? {
-         val metadataAsset = release.assets.find { it.name == METADATA_FILENAME }
-@@ -97,9 +67,7 @@ class GitHubUpdateChecker : Closeable {
+-        val metadataAsset = release.assets.find { it.name == METADATA_FILENAME }
++        val metadataAsset = release.assets.singleOrNull { it.name == METADATA_FILENAME && it.size in 1L..131072L }
+             ?: return null
+
+         val content = checkNotNull(client.newRequest()).use { request ->
+@@ -97,9 +68,7 @@ class GitHubUpdateChecker : Closeable {
          val prerelease: Boolean = false,
          @SerialName("html_url") val htmlUrl: String = "",
          val assets: List<GitHubAsset> = emptyList(),
@@ -126,11 +142,13 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
 
      @Serializable
      data class GitHubAsset(
-@@ -111,5 +79,47 @@ class GitHubUpdateChecker : Closeable {
+@@ -111,5 +80,53 @@ class GitHubUpdateChecker : Closeable {
      @Serializable
      data class VersionMetadata(
          @SerialName("version_code") val versionCode: Int = 0,
 +        @SerialName("version_name") val versionName: String = "",
++        @SerialName("apk_sha256") val apkSha256: String = "",
++        @SerialName("guard_api") val guardApi: Int = 0,
      )
  }
 +
@@ -159,9 +177,11 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
 +    for (release in releases) {
 +        if (release.draft || (track == UpdateTrack.STABLE && release.prerelease)) continue
 +        val metadata = metadataFor(release) ?: continue
-+        if (metadata.versionCode <= currentVersionCode || metadata.versionCode <= (selected?.versionCode ?: 0)) continue
++        if (!ReleaseProof.upgrade(metadata.guardApi, metadata.versionCode, metadata.versionName, metadata.apkSha256, currentVersionCode)) continue
++        if (metadata.versionCode <= (selected?.versionCode ?: 0)) continue
 +        if (release.tagName != "v${metadata.versionName}") continue
 +        val apk = release.assets.singleOrNull { it.name == "SFA-${metadata.versionName}-arm64-v8a.apk" } ?: continue
++        if (apk.size !in 1L..268435456L) continue
 +        selected = UpdateInfo(
 +            versionCode = metadata.versionCode,
 +            versionName = metadata.versionName,
@@ -170,15 +190,25 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..40e3e870cb74a2125434c772ee5c006b
 +            releaseNotes = release.body,
 +            isPrerelease = release.prerelease,
 +            fileSize = apk.size,
++            apkSha256 = metadata.apkSha256,
++            guardApi = metadata.guardApi,
 +        )
 +    }
 +    return selected
 +}
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
-index 059458d1745767f2a0795190265559f98206c054..0b2ea8f90a5d3f70c499e5d500c334db60d0c5c3 100644
+index 059458d1745767f2a0795190265559f98206c054..a55f0d31ba498be6dd7cdbd1d521f6631de3312c 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
-@@ -11,10 +11,8 @@ import androidx.work.PeriodicWorkRequestBuilder
+@@ -1,5 +1,7 @@
+ package io.nekohasekai.sfa.vendor
+
++import io.nekohasekai.sfa.Application
++import io.nekohasekai.libbox.appEgressState
+ import android.content.Context
+ import android.util.Log
+ import androidx.work.BackoffPolicy
+@@ -11,10 +13,8 @@ import androidx.work.PeriodicWorkRequestBuilder
  import androidx.work.WorkManager
  import androidx.work.WorkerParameters
  import io.nekohasekai.sfa.database.Settings
@@ -189,7 +219,7 @@ index 059458d1745767f2a0795190265559f98206c054..0b2ea8f90a5d3f70c499e5d500c334db
  import java.util.concurrent.TimeUnit
 
  class UpdateWorker(private val appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
-@@ -61,13 +59,8 @@ class UpdateWorker(private val appContext: Context, params: WorkerParameters) :
+@@ -61,13 +61,8 @@ class UpdateWorker(private val appContext: Context, params: WorkerParameters) :
          Log.d(TAG, "Checking for updates...")
 
          return try {
@@ -205,8 +235,39 @@ index 059458d1745767f2a0795190265559f98206c054..0b2ea8f90a5d3f70c499e5d500c334db
 
              if (updateInfo == null) {
                  Log.d(TAG, "No update available")
+@@ -77,12 +72,13 @@ class UpdateWorker(private val appContext: Context, params: WorkerParameters) :
+             Log.d(TAG, "Update available: ${updateInfo.versionName}")
+             UpdateState.setUpdate(updateInfo)
+
+-            if (Settings.silentInstallEnabled && ApkInstaller.canSilentInstall()) {
++            Application.application.awaitLibboxInitialization()
++            if (appEgressState() == "ordinary" && Settings.silentInstallEnabled && ApkInstaller.canSilentInstall()) {
+                 Log.d(TAG, "Downloading update...")
+                 val apkFile = ApkDownloader().use { it.download(updateInfo.downloadUrl) }
+
+                 Log.d(TAG, "Installing update...")
+-                ApkInstaller.install(appContext, apkFile)
++                ApkInstaller.install(appContext, apkFile, updateInfo, background = true)
+                 Log.d(TAG, "Update installed successfully")
+             } else {
+                 Log.d(TAG, "Silent install not available, update will be shown on next app launch")
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index f316048cfb65d01f91a5e0a03ea975aa40f4ff0b..23e1e25e6c38976db8fa0eabd3e51eea3bae5737 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -46,6 +46,10 @@
+         android:theme="@style/AppTheme"
+         tools:targetApi="31">
+
++        <meta-data
++            android:name="io.nekohasekai.sfa.APP_EGRESS_API"
++            android:value="SFA-GUARD-2" />
++
+         <activity
+             android:name=".compose.MainActivity"
+             android:exported="true"
 diff --git a/app/src/main/java/io/nekohasekai/sfa/Application.kt b/app/src/main/java/io/nekohasekai/sfa/Application.kt
-index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..a42e5d0bae167de4a710c230c4e47aad25b15f3d 100644
+index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d63227b9c74f9 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/Application.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/Application.kt
 @@ -27,8 +27,10 @@ import io.nekohasekai.sfa.utils.AppLanguage
@@ -270,11 +331,64 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..a42e5d0bae167de4a710c230c4e47aad
      private fun installWorkingDir(): File? {
          workingDir?.let { return it }
          val dir = getExternalFilesDir(null) ?: return null
+@@ -106,6 +115,7 @@ class Application : Application() {
+         if (setupCompleted) return@withLock
+         val dir = installWorkingDir() ?: error("android: external storage unavailable")
+         setup(createSetupOptions(filesDir, dir, cacheDir))
++        io.nekohasekai.libbox.initAppEgress()
+         setupCompleted = true
+     }
+
+@@ -116,6 +126,7 @@ class Application : Application() {
+
+     private fun createSetupOptions(baseDir: File, workingDir: File, tempDir: File): SetupOptions = SetupOptions(
+         basePath = baseDir.path,
++        appEgressPath = File(noBackupFilesDir, "app-egress").absolutePath,
+         workingPath = workingDir.path,
+         tempPath = tempDir.path,
+         fixAndroidStack = Bugs.fixAndroidStack,
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
-index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..2e67558e4fa45f8d4c18c4f5cb95b8dce714f60b 100644
+index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedcc836e3ec 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
-@@ -342,6 +342,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -1,5 +1,7 @@
+ package io.nekohasekai.sfa.bg
+
++import io.nekohasekai.sfa.update.EgressFiles
++import io.nekohasekai.sfa.update.EgressWindow
+ import android.app.NotificationChannel
+ import android.app.NotificationManager
+ import android.app.PendingIntent
+@@ -82,7 +84,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+     private val binder = ServiceBinder(status)
+     private val notification = ServiceNotification(status, service)
+     private val commandServerLock = Any()
++    private val egressOwner = Any()
+     private var commandServer: CommandServer? = null
++
++    fun liveEgressDigest(): String = synchronized(commandServerLock) {
++        if (status.value == Status.Started) commandServer?.liveEgressDigest().orEmpty() else ""
++    }
+     private val idleModeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+     @Volatile
+@@ -234,6 +241,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+         lastProfileName = profile.name
+         val server = commandServer ?: return
+         try {
++            EgressFiles.requireReady(service, service is VPNService)
+             server.startOrReloadService(content, overrideOptions())
+         } catch (e: Exception) {
+             stopAndAlert(Alert.CreateService, e.message)
+@@ -305,6 +313,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+             Settings.startedByUser = false
+             Settings.dataStore.flush()
+             withContext(Dispatchers.Main) {
++                EgressWindow.INSTANCE.releaseService(egressOwner)
+                 status.value = Status.Stopped
+                 service.stopSelf()
+             }
+@@ -342,6 +351,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      }
 
      private suspend fun stopAndAlert(type: Alert, message: String? = null) {
@@ -282,7 +396,15 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..2e67558e4fa45f8d4c18c4f5cb95b8dc
          Settings.startedByUser = false
          Settings.dataStore.flush()
          val pfd = fileDescriptor
-@@ -387,16 +388,27 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -360,6 +370,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+             binder.broadcast { callback ->
+                 callback.onServiceAlert(type.ordinal, message)
+             }
++            EgressWindow.INSTANCE.releaseService(egressOwner)
+             status.value = Status.Stopped
+             service.stopSelf()
+         }
+@@ -387,16 +398,31 @@ class BoxService(private val service: Service, private val platformInterface: Pl
              receiverRegistered = true
          }
 
@@ -305,7 +427,11 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..2e67558e4fa45f8d4c18c4f5cb95b8dc
 +            withContext(Dispatchers.IO) {
 +                try {
 +                    Application.application.awaitLibboxInitialization()
++                    check(EgressWindow.INSTANCE.claimService(egressOwner, this@BoxService::liveEgressDigest)) {
++                        service.getString(R.string.egress_busy)
++                    }
 +                    Settings.startedByUser = true
++                    EgressFiles.requireReady(service, service is VPNService)
 +                    startCommandServer()
 +                } catch (e: Exception) {
 +                    stopAndAlert(Alert.StartCommandServer, e.message)
@@ -317,10 +443,10 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..2e67558e4fa45f8d4c18c4f5cb95b8dc
          return Service.START_NOT_STICKY
      }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-index e6164394e7caff79729e8ab600ed25cc8305ee82..3bfbb3518d367d4ffb0255e38489656c64eac94b 100644
+index f687789a0cd61673b6b062f728ae8c3a36fb2375..3a48c6c08e54ace055bf4152259becf10b67f669 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-@@ -133,13 +133,17 @@ interface PlatformInterfaceWrapper : PlatformInterface {
+@@ -134,13 +134,17 @@ interface PlatformInterfaceWrapper : PlatformInterface {
      }
 
      override fun getInterfaces(): List<LibboxNetworkInterface> {
@@ -339,7 +465,7 @@ index e6164394e7caff79729e8ab600ed25cc8305ee82..3bfbb3518d367d4ffb0255e38489656c
              val name = linkProperties.interfaceName ?: continue
              val networkInterface =
                  networkInterfaces.find { it.name == name } ?: continue
-@@ -190,6 +194,7 @@ interface PlatformInterfaceWrapper : PlatformInterface {
+@@ -191,6 +195,7 @@ interface PlatformInterfaceWrapper : PlatformInterface {
                  !networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
              interfaces.add(
                  LibboxNetworkInterface(
@@ -347,6 +473,46 @@ index e6164394e7caff79729e8ab600ed25cc8305ee82..3bfbb3518d367d4ffb0255e38489656c
                      index = networkInterface.index,
                      mtu = mtu,
                      name = name,
+diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt b/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
+index d04c6ed00758c0ee09625404475f42bce03509f6..cb0e33b220102bb90df2bbf668998d04cf5d4f15 100644
+--- a/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
++++ b/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
+@@ -1,5 +1,9 @@
+ package io.nekohasekai.sfa.bg
+
++import io.nekohasekai.sfa.update.EgressFiles
++import io.nekohasekai.libbox.appEgressState
++import java.io.FileDescriptor
++import java.io.PrintWriter
+ import android.content.Intent
+ import android.content.pm.PackageManager.NameNotFoundException
+ import android.net.IpPrefix
+@@ -38,6 +42,15 @@ class VPNService :
+         return service.onBind()
+     }
+
++    override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
++        if (args.size != 4 || args[0] !in setOf("sfa-check-v2", "sfa-hold-v2")) {
++            super.dump(fd, writer, args)
++            return
++        }
++        val response = runCatching { EgressFiles.proof(this, args, service::liveEgressDigest) }.getOrDefault("")
++        if (response.isNotEmpty()) writer.println(response)
++    }
++
+     override fun onDestroy() {
+         service.onDestroy()
+     }
+@@ -69,7 +82,8 @@ class VPNService :
+             builder.setMetered(false)
+         }
+
+-        if (Settings.allowBypass) {
++        EgressFiles.requireReady(this, true)
++        if (Settings.allowBypass && appEgressState() == "ordinary") {
+             builder.allowBypass()
+         }
+
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt b/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
 index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665ea83b59f6 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
@@ -658,11 +824,292 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
                          expandedGroups = initialExpandedGroups,
                          isLoading = false,
                      )
+diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f05a7a0656c2fd4fe7a1cfc756395e51170f4d8
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt
+@@ -0,0 +1,267 @@
++package io.nekohasekai.sfa.compose.screen.settings
++
++import android.os.SystemClock
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.imePadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.selection.toggleable
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Button
++import androidx.compose.material3.Card
++import androidx.compose.material3.Checkbox
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Tab
++import androidx.compose.material3.PrimaryTabRow
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.window.Dialog
++import io.nekohasekai.libbox.appEgressState
++import io.nekohasekai.sfa.Application
++import io.nekohasekai.sfa.R
++import io.nekohasekai.sfa.constant.Status
++import io.nekohasekai.sfa.update.AppCatalog
++import io.nekohasekai.sfa.update.AppPreferences
++import io.nekohasekai.sfa.update.AppSelection
++import io.nekohasekai.sfa.update.EgressWindow
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++@Composable
++internal fun AppEgressSettings(status: Status) {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    val stopped = status == Status.Stopped
++    var state by remember { mutableStateOf("") }
++    var saved by remember { mutableStateOf<AppSelection?>(null) }
++    var active by remember { mutableStateOf(false) }
++    var show by rememberSaveable { mutableStateOf(false) }
++    var prompt by remember { mutableStateOf(false) }
++    var busy by remember { mutableStateOf(false) }
++    var error by remember { mutableStateOf(0) }
++    var revision by remember { mutableStateOf(0) }
++    val enabled = state.length == 64
++    val window = EgressWindow.INSTANCE
++
++    LaunchedEffect(status, revision) {
++        val result = withContext(Dispatchers.IO) {
++            runCatching {
++                Application.application.awaitLibboxInitialization()
++                appEgressState() to AppPreferences.read()
++            }.getOrNull()
++        }
++        state = result?.first ?: "locked"
++        saved = result?.second
++        active = false
++        while (status == Status.Started && state.length == 64) {
++            active = withContext(Dispatchers.IO) {
++                runCatching { window.liveDigest() == state && appEgressState() == state }.getOrDefault(false)
++            }
++            delay(3000)
++        }
++    }
++
++    fun change(action: suspend () -> Unit) {
++        if (busy || !stopped) return
++        busy = true
++        error = 0
++        scope.launch {
++            try {
++                withContext(Dispatchers.IO) {
++                    if (!window.beginEdit(SystemClock.elapsedRealtime())) throw BusyException()
++                    try {
++                        action()
++                    } finally {
++                        window.endEdit()
++                    }
++                }
++                show = false
++                revision++
++            } catch (_: BusyException) {
++                error = R.string.egress_busy
++            } catch (_: Exception) {
++                error = R.string.egress_save_failed
++            } finally {
++                busy = false
++            }
++        }
++    }
++
++    val description = when {
++        state.isEmpty() -> R.string.egress_loading
++        state == "locked" -> R.string.egress_locked
++        !enabled -> R.string.egress_ordinary
++        status != Status.Started -> R.string.egress_armed
++        active -> R.string.egress_active
++        else -> R.string.egress_blocked
++    }
++    val warning = description == R.string.egress_locked || description == R.string.egress_blocked
++    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
++        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Text(stringResource(R.string.egress_title), style = MaterialTheme.typography.titleMedium)
++            Text(
++                stringResource(description),
++                color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
++                style = MaterialTheme.typography.bodyMedium,
++            )
++            saved?.takeIf { it.packages.isNotEmpty() }?.let {
++                Text(stringResource(R.string.egress_summary, it.packages.size, it.relays.size), style = MaterialTheme.typography.bodySmall)
++            }
++            if (error != 0 && !show) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                OutlinedButton(onClick = { error = 0; show = true }, enabled = state.isNotEmpty() && !busy) {
++                    Text(stringResource(if (stopped) R.string.egress_edit else R.string.egress_view))
++                }
++                if (enabled && stopped) {
++                    Spacer(Modifier.weight(1f))
++                    TextButton(onClick = { prompt = true }, enabled = !busy) { Text(stringResource(R.string.egress_pause)) }
++                }
++            }
++        }
++    }
++    if (prompt) {
++        AlertDialog(
++            onDismissRequest = { prompt = false },
++            title = { Text(stringResource(R.string.egress_pause)) },
++            text = { Text(stringResource(R.string.egress_confirm)) },
++            dismissButton = { TextButton(onClick = { prompt = false }) { Text(stringResource(android.R.string.cancel)) } },
++            confirmButton = {
++                TextButton(onClick = { prompt = false; change { AppPreferences.pause() } }) {
++                    Text(stringResource(R.string.egress_pause))
++                }
++            },
++        )
++    }
++    if (show) {
++        SelectionDialog(stopped && !busy, busy, error, { error = 0; show = false }) { data, apps, nodes ->
++            change { AppPreferences.save(context, data.selection, apps, nodes) }
++        }
++    }
++}
++
++private class BusyException : Exception()
++
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++private fun SelectionDialog(
++    editable: Boolean,
++    busy: Boolean,
++    error: Int,
++    dismiss: () -> Unit,
++    save: (AppCatalog, List<String>, List<String>) -> Unit,
++) {
++    val context = LocalContext.current
++    var catalog by remember { mutableStateOf<AppCatalog?>(null) }
++    var failed by remember { mutableStateOf(false) }
++    LaunchedEffect(Unit) {
++        catalog = withContext(Dispatchers.IO) { runCatching { AppPreferences.load(context) }.getOrNull() }
++        failed = catalog == null
++    }
++    Dialog(onDismissRequest = { if (!busy) dismiss() }) {
++        Surface(shape = MaterialTheme.shapes.extraLarge) {
++            Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                Text(stringResource(R.string.egress_title), style = MaterialTheme.typography.titleMedium)
++                val data = catalog
++                if (data == null) {
++                    Text(stringResource(if (failed) R.string.egress_save_failed else R.string.egress_loading))
++                    TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) }
++                    return@Column
++                }
++                var apps by rememberSaveable { mutableStateOf(ArrayList(data.selection.packages)) }
++                var nodes by rememberSaveable { mutableStateOf(ArrayList(data.selection.relays)) }
++                var tab by rememberSaveable { mutableStateOf(0) }
++                val isApps = tab == 0
++                val selected = if (isApps) apps else nodes
++                val entries = if (isApps) data.apps else data.relays
++                val message = when {
++                    error != 0 -> error
++                    !data.profileAvailable -> R.string.egress_profile
++                    !editable && !busy -> R.string.egress_stop
++                    else -> R.string.egress_hint
++                }
++                Text(
++                    stringResource(message),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = if (error != 0 || !data.profileAvailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++                PrimaryTabRow(selectedTabIndex = tab) {
++                    Tab(selected = isApps, onClick = { tab = 0 }, text = { Text(stringResource(R.string.egress_apps, apps.size)) })
++                    Tab(selected = !isApps, onClick = { tab = 1 }, text = { Text(stringResource(R.string.egress_relays, nodes.size)) })
++                }
++                key(tab) {
++                    var search by remember { mutableStateOf("") }
++                    OutlinedTextField(
++                        value = search,
++                        onValueChange = { search = it },
++                        singleLine = true,
++                        label = { Text(stringResource(R.string.egress_search)) },
++                        modifier = Modifier.fillMaxWidth(),
++                    )
++                    val shown = remember(search, entries) {
++                        entries.filter { it.title.contains(search.trim(), true) || (isApps && it.id.contains(search.trim(), true)) }
++                    }
++                    LazyColumn(Modifier.weight(1f)) {
++                        if (shown.isEmpty()) item { Text(stringResource(R.string.egress_empty)) }
++                        items(shown, key = { it.id }) { row ->
++                            val checked = row.id in selected
++                            Row(
++                                Modifier.fillMaxWidth().toggleable(checked, enabled = editable && (!row.missing || checked), role = Role.Checkbox) { include ->
++                                    val next = ArrayList(selected)
++                                    if (include) next.add(row.id) else next.remove(row.id)
++                                    if (isApps) apps = next else nodes = next
++                                }.padding(vertical = 8.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                            ) {
++                                Checkbox(checked, onCheckedChange = null, enabled = editable)
++                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
++                                    Text(row.title.ifEmpty { stringResource(R.string.egress_unknown_relay) }, style = MaterialTheme.typography.bodyMedium)
++                                    if (isApps && row.id != row.title) Text(row.id, style = MaterialTheme.typography.bodySmall)
++                                    if (row.missing) Text(
++                                        stringResource(if (isApps) R.string.egress_missing_app else R.string.egress_missing_relay),
++                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                    TextButton(onClick = dismiss, enabled = !busy) { Text(stringResource(if (editable) android.R.string.cancel else android.R.string.ok)) }
++                    if (editable || busy) {
++                        Spacer(Modifier.weight(1f))
++                        Button(onClick = { save(data, apps, nodes) }, enabled = editable && data.canSave(apps, nodes)) {
++                            Text(stringResource(R.string.egress_save))
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
-index 6a355370fd7c379668c22a4aa16c079a1da6e044..177cf371ad73da7a36a47764d514d68f3f8a0b4a 100644
+index 3b0df0671f426963958d83ab3239a841e84f80b9..59115fa1ee1fb301c52f1d5817d2e637c1cd297c 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
-@@ -796,7 +796,7 @@ fun AppSettingsScreen(
+@@ -468,6 +468,7 @@ fun AppSettingsScreen(
+                 bottom = scaffoldPadding.calculateBottomPadding() + 8.dp,
+             ),
+     ) {
++        AppEgressSettings(serviceStatus)
+         // Info Card
+         Card(
+             modifier =
+@@ -795,7 +796,7 @@ fun AppSettingsScreen(
              ),
          ) {
              Column {
@@ -683,10 +1130,10 @@ index 836d0e551c68769f40a54b87280e9ab0502157b6..1b9abaee3cc4ed5b58b481f65de19cfc
      const val LAST_SHOWN_UPDATE_VERSION = "last_shown_update_version"
  }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
-index 883185a1487b56e41debe85e0251eb8b70948974..68dc3bf14b0dbb156ee1098f7aaae91a3929cc8f 100644
+index 17cf01fb64e365066e52d4006571aca960774236..b562402b48e82b267d1d9eff1ef7a206f6c8ff38 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
-@@ -42,8 +42,8 @@ object Settings {
+@@ -43,8 +43,8 @@ object Settings {
      var startedByUser by dataStore.boolean(SettingsKey.STARTED_BY_USER)
 
      var updateSource by dataStore.string(SettingsKey.UPDATE_SOURCE) { "github" }
@@ -697,7 +1144,7 @@ index 883185a1487b56e41debe85e0251eb8b70948974..68dc3bf14b0dbb156ee1098f7aaae91a
      var updateTrack by dataStore.string(SettingsKey.UPDATE_TRACK) {
          val versionName = BuildConfig.VERSION_NAME.lowercase()
          if (versionName.contains("-alpha") ||
-@@ -133,6 +133,7 @@ object Settings {
+@@ -143,6 +143,7 @@ object Settings {
 
      var cachedUpdateInfo by dataStore.string(SettingsKey.CACHED_UPDATE_INFO) { "" }
      var cachedApkPath by dataStore.string(SettingsKey.CACHED_APK_PATH) { "" }
@@ -705,10 +1152,367 @@ index 883185a1487b56e41debe85e0251eb8b70948974..68dc3bf14b0dbb156ee1098f7aaae91a
      var lastShownUpdateVersion by dataStore.int(SettingsKey.LAST_SHOWN_UPDATE_VERSION) { 0 }
 
      fun serviceClass(): Class<*> = when (serviceMode) {
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt b/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6311da05323c82d64d2f1afe5ef4623ad2c367f
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt
+@@ -0,0 +1,97 @@
++package io.nekohasekai.sfa.update
++
++import android.content.Context
++import android.content.pm.PackageManager
++import io.nekohasekai.libbox.appEgressChoices
++import io.nekohasekai.libbox.appEgressSelection
++import io.nekohasekai.libbox.appEgressState
++import io.nekohasekai.libbox.pauseAppEgress
++import io.nekohasekai.libbox.saveAppEgressSelection
++import io.nekohasekai.sfa.database.ProfileManager
++import io.nekohasekai.sfa.database.Settings
++import kotlinx.serialization.SerialName
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.encodeToString
++import kotlinx.serialization.json.Json
++import java.io.File
++
++@Serializable
++internal data class AppSelection(
++    val schema: Int,
++    val group: String,
++    val packages: List<String>,
++    val uids: List<Int>,
++    @SerialName("snell_pins") val relays: List<String>,
++) {
++    fun updated(apps: List<String>, nodes: List<String>, uid: (String) -> Int): AppSelection {
++        require(apps.isNotEmpty() && nodes.isNotEmpty())
++        val ids = apps.distinct().map(uid).distinct()
++        require(ids.all { it >= 10000 })
++        return copy(packages = apps.distinct(), uids = ids, relays = nodes.distinct())
++    }
++
++    fun includes(name: String, id: Int) = name in packages && id in uids
++}
++
++@Serializable
++internal data class AppRelay(val label: String, val pin: String)
++
++internal data class PickerRow(val id: String, val title: String, val missing: Boolean = false)
++
++internal data class AppCatalog(
++    val selection: AppSelection,
++    val apps: List<PickerRow>,
++    val relays: List<PickerRow>,
++    val profileAvailable: Boolean,
++) {
++    fun canSave(packages: List<String>, pins: List<String>): Boolean =
++        packages.isNotEmpty() && packages.all { name -> apps.any { !it.missing && it.id == name } } &&
++            profileAvailable && relays.any { !it.missing && it.id in pins }
++}
++
++internal object AppPreferences {
++    fun read(): AppSelection = Json.decodeFromString(appEgressSelection())
++
++    private suspend fun profile(): String {
++        val profile = checkNotNull(ProfileManager.get(Settings.selectedProfile))
++        return File(profile.typed.path).readText()
++    }
++
++    private fun rows(items: List<PickerRow>, saved: List<String>, labels: Boolean): List<PickerRow> {
++        val byId = items.associateBy { it.id }
++        val retained = saved.map { byId[it] ?: PickerRow(it, if (labels) it else "", true) }
++        return retained + items.filterNot { it.id in saved }
++    }
++
++    @Suppress("DEPRECATION")
++    suspend fun load(context: Context): AppCatalog {
++        val saved = if (appEgressState() == "locked") {
++            AppSelection(2, "App protection", emptyList(), emptyList(), emptyList())
++        } else {
++            read()
++        }
++        val pm = context.packageManager
++        val apps = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
++            .filter { it.uid >= 10000 && it.packageName != context.packageName && '.' in it.packageName }
++            .map { PickerRow(it.packageName, runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.packageName)) }
++            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { row: PickerRow -> row.title })
++        val nodes = runCatching { Json.decodeFromString<List<AppRelay>>(appEgressChoices(profile())) }.getOrNull()
++        return AppCatalog(
++            saved,
++            rows(apps, saved.packages, true),
++            rows(nodes.orEmpty().map { PickerRow(it.pin, it.label) }, saved.relays, false),
++            !nodes.isNullOrEmpty(),
++        )
++    }
++
++    @Suppress("DEPRECATION")
++    suspend fun save(context: Context, selection: AppSelection, apps: List<String>, relays: List<String>) {
++        // Re-read both the UID mapping and the active profile at commit time.
++        val replacement = selection.updated(apps, relays) {
++            context.packageManager.getApplicationInfo(it, PackageManager.MATCH_DISABLED_COMPONENTS).uid
++        }
++        saveAppEgressSelection(profile(), Json.encodeToString(replacement))
++    }
++
++    fun pause() = pauseAppEgress()
++}
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt b/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..25d7c079e025578ac7004f1659f7e4c6d5f277ae
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt
+@@ -0,0 +1,116 @@
++package io.nekohasekai.sfa.update
++
++import android.content.Context
++import android.content.pm.PackageManager
++import android.content.pm.PackageInfo
++import android.os.Build
++import android.os.SystemClock
++import io.nekohasekai.libbox.appEgressState
++import io.nekohasekai.sfa.BuildConfig
++import io.nekohasekai.sfa.R
++import java.io.File
++import java.security.MessageDigest
++
++/** Checks the live VPN and freezes a verified APK before requesting an update. */
++object EgressFiles {
++    private const val MAX_APK = 256L * 1024 * 1024
++    private val fingerprint = Regex("[0-9a-f]{64}")
++
++    private fun digest(file: File): String {
++        val size = file.length()
++        check(size in 1..MAX_APK)
++        val hash = MessageDigest.getInstance("SHA-256")
++        file.inputStream().buffered().use { input ->
++            val buffer = ByteArray(131072)
++            var read = 0L
++            while (true) {
++                val n = input.read(buffer)
++                if (n < 0) break
++                read += n
++                check(n > 0 && read <= size)
++                hash.update(buffer, 0, n)
++            }
++            check(read == size)
++        }
++        return ReleaseProof.hex(hash.digest())
++    }
++
++    fun requireReady(context: Context, vpn: Boolean) {
++        val state = appEgressState()
++        if (state == "ordinary") return
++        check(vpn && fingerprint.matches(state)) { context.getString(R.string.egress_locked) }
++    }
++
++    // Only an explicit service dump can ask about one package. Return no
++    // package list, endpoint, profile contents or release credentials.
++    @Suppress("DEPRECATION")
++    fun proof(context: Context, args: Array<out String>, running: () -> String): String {
++        if (args.size != 4 || args[0] !in setOf("sfa-check-v2", "sfa-hold-v2")) return ""
++        val uid = args[3].toIntOrNull() ?: return ""
++        val live = running()
++        val answer = ReleaseProof.answer(args[1], BuildConfig.VERSION_CODE, uid, live, appEgressState())
++        if (answer.isEmpty()) return ""
++        if (!AppPreferences.read().includes(args[2], uid)) return ""
++        if (context.packageManager.getApplicationInfo(args[2], PackageManager.MATCH_DISABLED_COMPONENTS).uid != uid) return ""
++        if (!EgressWindow.INSTANCE.prove(SystemClock.elapsedRealtime(), args[0] == "sfa-hold-v2")) return ""
++        return if (appEgressState() == live && running() == live) answer else ""
++    }
++
++    @Suppress("DEPRECATION")
++    private fun currentSigner(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) {
++        info.signingInfo?.apkContentsSigners?.singleOrNull()
++    } else {
++        info.signatures?.singleOrNull()
++    }
++
++    // Freeze the actual bytes before stopping the VPN. The downloader can
++    // replace update.apk concurrently but cannot replace this per-install copy.
++    @Suppress("DEPRECATION")
++    fun stage(context: Context, source: File, info: UpdateInfo): File {
++        val error = context.getString(R.string.egress_update_error)
++        check(ReleaseProof.upgrade(info.guardApi, info.versionCode, info.versionName, info.apkSha256, BuildConfig.VERSION_CODE)) { error }
++        check(source.isFile && source.length() in 1..MAX_APK && source.length() == info.fileSize) { error }
++        val snapshot = File.createTempFile("verified-", ".apk", context.cacheDir)
++        try {
++            snapshot.outputStream().use { output ->
++                source.inputStream().use { input ->
++                    val buffer = ByteArray(131072)
++                    var count = 0L
++                    while (true) {
++                        val n = input.read(buffer)
++                        if (n < 0) break
++                        count += n
++                        check(n > 0 && count <= info.fileSize) { error }
++                        output.write(buffer, 0, n)
++                    }
++                    check(count == info.fileSize) { error }
++                    output.fd.sync()
++                }
++            }
++            check(snapshot.setReadOnly() && digest(snapshot) == info.apkSha256) { error }
++            val pm = context.packageManager
++            val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
++            val proposed = checkNotNull(pm.getPackageArchiveInfo(snapshot.path, flags or PackageManager.GET_META_DATA)) { error }
++            val installed = pm.getPackageInfo(context.packageName, flags)
++            val signer = checkNotNull(currentSigner(installed)) { error }
++            val application = checkNotNull(proposed.applicationInfo) { error }
++            val forbiddenFlags = android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE or android.content.pm.ApplicationInfo.FLAG_TEST_ONLY
++            check(
++                proposed.packageName == context.packageName && proposed.sharedUserId == null &&
++                    currentSigner(proposed) == signer && proposed.versionName == info.versionName &&
++                    proposed.versionCode == info.versionCode && proposed.versionCode > installed.versionCode &&
++                    (Build.VERSION.SDK_INT < 28 || (proposed.longVersionCode == info.versionCode.toLong() &&
++                        proposed.longVersionCode > installed.longVersionCode)) &&
++                    (Build.VERSION.SDK_INT < 24 || application.minSdkVersion <= Build.VERSION.SDK_INT) &&
++                    application.splitSourceDirs.isNullOrEmpty() && proposed.splitNames.isNullOrEmpty() &&
++                    application.targetSdkVersion >= context.applicationInfo.targetSdkVersion &&
++                    application.metaData?.getString(ReleaseProof.MARKER) == "SFA-GUARD-2" &&
++                    application.flags and forbiddenFlags == 0,
++            ) { error }
++            return snapshot
++        } catch (e: Throwable) {
++            snapshot.delete()
++            throw e
++        }
++    }
++}
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java b/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d203709ccdcc23bc394c47265a6ad799d388ad1e
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java
+@@ -0,0 +1,70 @@
++package io.nekohasekai.sfa.update;
++
++/** All methods run in the same Android process as the VPN service. */
++public final class EgressWindow {
++    private long reservedUntil;
++    private boolean installing;
++    private boolean editing;
++    private Object serviceOwner;
++    private volatile LiveStatus live;
++
++    public interface LiveStatus {
++        String read();
++    }
++
++    public String liveDigest() {
++        LiveStatus current = live;
++        if (current == null) return "";
++        String value = current.read();
++        return current == live ? value : "";
++    }
++
++    // The UI and both BoxService variants run in this process. A socket
++    // left behind by a killed process is not proof of a running VPN.
++    public synchronized boolean claimService(Object owner, LiveStatus status) {
++        if (owner == null || serviceOwner != null || editing || installing) return false;
++        serviceOwner = owner;
++        live = status;
++        return true;
++    }
++
++    public synchronized void releaseService(Object owner) {
++        if (serviceOwner == owner) {
++            live = null;
++            serviceOwner = null;
++        }
++    }
++
++    public synchronized boolean running() {
++        return serviceOwner != null;
++    }
++
++    public synchronized boolean beginEdit(long elapsedMs) {
++        if (editing || installing || serviceOwner != null || elapsedMs < reservedUntil) return false;
++        editing = true;
++        return true;
++    }
++
++    public synchronized void endEdit() {
++        editing = false;
++    }
++    public static final EgressWindow INSTANCE = new EgressWindow();
++
++    // A live controller refreshes this short lease. A crashed controller
++    // cannot leave a permanent installation lock.
++    public synchronized boolean prove(long elapsedMs, boolean reserve) {
++        if (installing || editing) return false;
++        if (reserve) reservedUntil = elapsedMs + 30000L;
++        return true;
++    }
++
++    public synchronized boolean begin(long elapsedMs, boolean background, boolean ordinary) {
++        if (installing || editing || elapsedMs < reservedUntil || (background && !ordinary)) return false;
++        installing = true;
++        return true;
++    }
++
++    public synchronized void finish() {
++        installing = false;
++    }
++}
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java b/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..43608f3e0bb026f824150cd1f28ff0b9a0090b66
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java
+@@ -0,0 +1,28 @@
++package io.nekohasekai.sfa.update;
++
++/** Metadata is a filter. The downloaded APK's manifest, signer and bytes are checked in stage(). */
++public final class ReleaseProof {
++    private ReleaseProof() {}
++
++    public static final String MARKER = "io.nekohasekai.sfa.APP_EGRESS_API";
++    public static final int API = 2;
++    private static final String HEX = "0123456789abcdef";
++
++    public static String hex(byte[] bytes) {
++        StringBuilder out = new StringBuilder(bytes.length * 2);
++        for (byte b : bytes) out.append(HEX.charAt((b & 255) >>> 4)).append(HEX.charAt(b & 15));
++        return out.toString();
++    }
++
++    public static boolean upgrade(int api, int code, String version, String digest, int current) {
++        return api == API && current > 0 && code > current
++            && version != null && version.matches("[0-9][0-9a-zA-Z.+_-]{0,126}")
++            && digest != null && digest.matches("[0-9a-f]{64}");
++    }
++
++    public static String answer(String nonce, int code, int uid, String live, String saved) {
++        if (nonce == null || !nonce.matches("[0-9a-f]{32}") || code <= 0 || uid < 10000 ||
++            live == null || !live.matches("[0-9a-f]{64}") || !live.equals(saved)) return "";
++        return "SFA-GUARD-2 " + nonce + " " + code + " " + uid + " " + live;
++    }
++}
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt b/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
+index 6e3fc4972e32bbc73cc4d55916fc7f2b24e05474..699e19aa630ab54de0cd988cafae79da79dd5eea 100644
+--- a/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
++++ b/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
+@@ -13,6 +13,8 @@ data class UpdateInfo(
+     val releaseNotes: String?,
+     val isPrerelease: Boolean,
+     val fileSize: Long = 0,
++    val apkSha256: String = "",
++    val guardApi: Int = 0,
+ ) {
+     fun toJson(): String = Json.encodeToString(this)
+
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
-index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..907f41d9d9de4a7bc8b5df3ff0a7eb22784e6fed 100644
+index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..546733d067703d22dd56a413893078c5bb97b72c 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
+@@ -57,7 +57,7 @@ object UpdateState {
+         if (json.isBlank()) return
+
+         val info = UpdateInfo.fromJson(json) ?: return
+-        if (info.versionCode <= BuildConfig.VERSION_CODE) {
++        if (!ReleaseProof.upgrade(info.guardApi, info.versionCode, info.versionName, info.apkSha256, BuildConfig.VERSION_CODE)) {
+             clearCache()
+             return
+         }
 @@ -80,14 +80,16 @@ object UpdateState {
          Settings.cachedUpdateInfo = info?.toJson() ?: ""
      }
@@ -749,6 +1553,42 @@ index 0000000000000000000000000000000000000000..4b78183e9e7eaa4226c6a52c1794fbf3
 +    // A cancelled waiter must not cancel setup; failures reach every caller.
 +    suspend fun await() = initialized.await()
 +}
+diff --git a/app/src/main/res/values-zh-rCN/app_egress.xml b/app/src/main/res/values-zh-rCN/app_egress.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..8507580bf04429bfd6ebe8dce660773eb2e05c85
+--- /dev/null
++++ b/app/src/main/res/values-zh-rCN/app_egress.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="egress_title">应用路由保护</string>
++    <string name="egress_locked">保护设置不完整。请重新选择应用和中转，并使用 VPN 模式。</string>
++    <string name="egress_armed">已保存。VPN 启动和重载时会检查配置及允许的中转。</string>
++    <string name="egress_active">保护中。所选应用的连接和 DNS 查询只能通过允许的中转。</string>
++    <string name="egress_blocked">暂未确认保护生效。打开受保护应用前，请检查可用中转和默认 UDP DNS。</string>
++    <string name="egress_ordinary">未开启。所有应用按当前配置分流。</string>
++    <string name="egress_summary">已选择 %1$d 个应用和 %2$d 个中转</string>
++    <string name="egress_stop">当前仅可查看。停止 VPN 后可修改。</string>
++    <string name="egress_loading">正在读取设置…</string>
++    <string name="egress_save_failed">未能应用设置。请检查所选应用、中转、默认 UDP DNS 地址和 VPN 配置。</string>
++    <string name="egress_profile">请选择含有可用 Snell v6 中转的配置。中转须使用 IP 地址且无前置代理。</string>
++    <string name="egress_hint">选择应用和允许的中转。沿用当前配置的拒绝规则。无可用中转或 DNS 时拦截连接。</string>
++    <string name="egress_pause">关闭保护</string>
++    <string name="egress_confirm">所有应用将按普通配置分流，可能直接联网。已选的应用和中转会保留。</string>
++    <string name="egress_edit">选择应用和中转</string>
++    <string name="egress_view">查看选择</string>
++    <string name="egress_apps">应用 (%1$d)</string>
++    <string name="egress_relays">中转 (%1$d)</string>
++    <string name="egress_save">保存并启用</string>
++    <string name="egress_search">搜索</string>
++    <string name="egress_empty">没有匹配项</string>
++    <string name="egress_unknown_relay">已保存的中转</string>
++    <string name="egress_missing_relay">当前配置中不可用。取消勾选可移除。</string>
++    <string name="egress_missing_app">应用不可用。保存前请取消勾选。</string>
++    <string name="egress_update_error">更新已拦截。安装包、签名、版本或路由保护检查未通过。</string>
++    <string name="egress_in_use">请先结束保护会话，30 秒后重试。</string>
++    <string name="egress_busy">路由保护正在使用中。请等 30 秒后重试。</string>
++</resources>
 diff --git a/app/src/main/res/values-zh-rCN/url_test_progress.xml b/app/src/main/res/values-zh-rCN/url_test_progress.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..a6a69d2d91ab1ddf01b0805c573c2de42c2b1b26
@@ -761,6 +1601,42 @@ index 0000000000000000000000000000000000000000..a6a69d2d91ab1ddf01b0805c573c2de4
 +    <string name="url_test_running">测试中</string>
 +    <string name="url_test_failed">失败</string>
 +    <string name="url_test_canceled">已取消</string>
++</resources>
+diff --git a/app/src/main/res/values-zh-rTW/app_egress.xml b/app/src/main/res/values-zh-rTW/app_egress.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..1057332e23eb05c139b7955319d7957c1045e270
+--- /dev/null
++++ b/app/src/main/res/values-zh-rTW/app_egress.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="egress_title">應用程式路由保護</string>
++    <string name="egress_locked">保護設定不完整。請重新選擇應用程式和中繼節點，並使用 VPN 模式。</string>
++    <string name="egress_armed">已儲存。VPN 啟動和重新載入時會檢查設定及允許的中繼節點。</string>
++    <string name="egress_active">保護中。所選應用程式的連線和 DNS 查詢只能透過允許的中繼節點。</string>
++    <string name="egress_blocked">暫時無法確認保護狀態。開啟受保護的應用程式前，請檢查可用的中繼節點和預設 UDP DNS。</string>
++    <string name="egress_ordinary">未開啟。所有應用程式依目前設定分流。</string>
++    <string name="egress_summary">已選擇 %1$d 個應用程式和 %2$d 個中繼節點</string>
++    <string name="egress_stop">目前僅可檢視。停止 VPN 後可修改。</string>
++    <string name="egress_loading">正在讀取設定…</string>
++    <string name="egress_save_failed">無法套用設定。請檢查所選應用程式、中繼節點、預設 UDP DNS 位址和 VPN 設定。</string>
++    <string name="egress_profile">請選擇含有可用 Snell v6 中繼節點的設定。節點須使用 IP 位址且無前置代理。</string>
++    <string name="egress_hint">選擇應用程式和允許的中繼節點。沿用目前設定的拒絕規則。無可用中繼節點或 DNS 時封鎖連線。</string>
++    <string name="egress_pause">關閉保護</string>
++    <string name="egress_confirm">所有應用程式將依一般設定分流，可能直接連線。已選的應用程式和中繼節點會保留。</string>
++    <string name="egress_edit">選擇應用程式和中繼節點</string>
++    <string name="egress_view">檢視選項</string>
++    <string name="egress_apps">應用 (%1$d)</string>
++    <string name="egress_relays">節點 (%1$d)</string>
++    <string name="egress_save">儲存並啟用</string>
++    <string name="egress_search">搜尋</string>
++    <string name="egress_empty">沒有符合項目</string>
++    <string name="egress_unknown_relay">已儲存的中繼節點</string>
++    <string name="egress_missing_relay">目前設定中無法使用。取消勾選可移除。</string>
++    <string name="egress_missing_app">應用程式無法使用。儲存前請取消勾選。</string>
++    <string name="egress_update_error">更新已封鎖。安裝檔、簽章、版本或路由保護檢查未通過。</string>
++    <string name="egress_in_use">請先結束保護工作階段，30 秒後重試。</string>
++    <string name="egress_busy">路由保護使用中。請等 30 秒後重試。</string>
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/url_test_progress.xml b/app/src/main/res/values-zh-rTW/url_test_progress.xml
 new file mode 100644
@@ -775,6 +1651,42 @@ index 0000000000000000000000000000000000000000..da2dc6148d9ee803c81c054d75eabfa0
 +    <string name="url_test_failed">失敗</string>
 +    <string name="url_test_canceled">已取消</string>
 +</resources>
+diff --git a/app/src/main/res/values/app_egress.xml b/app/src/main/res/values/app_egress.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4951bd0ce999b2a9152ca29205bfeae80fc31b51
+--- /dev/null
++++ b/app/src/main/res/values/app_egress.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="egress_title">App routing protection</string>
++    <string name="egress_locked">Protection settings are incomplete. Select apps and relays again and use VPN mode.</string>
++    <string name="egress_armed">Saved. The VPN checks the profile and allowed relays each time it starts or reloads.</string>
++    <string name="egress_active">Active. Selected apps can only use the allowed relays. DNS follows the same restriction.</string>
++    <string name="egress_blocked">Unable to confirm protection. Check available relays and the default UDP DNS server before opening a protected app.</string>
++    <string name="egress_ordinary">Off. The current profile controls routing for all apps.</string>
++    <string name="egress_summary">Saved choices · %1$d apps · %2$d relays</string>
++    <string name="egress_stop">View only. Stop the VPN to make changes.</string>
++    <string name="egress_loading">Reading settings…</string>
++    <string name="egress_save_failed">Could not apply these settings. Check the selected apps, relays, default UDP DNS address and VPN profile.</string>
++    <string name="egress_profile">Select a profile with Snell v6 relays that use an IP address and no detour.</string>
++    <string name="egress_hint">Choose apps and allowed relays. Profile blocks still apply. A missing relay or DNS path cannot fall back to a direct connection.</string>
++    <string name="egress_pause">Turn off</string>
++    <string name="egress_confirm">All apps will follow the ordinary profile and may connect directly. Your selections will be kept.</string>
++    <string name="egress_edit">Choose apps and relays</string>
++    <string name="egress_view">View choices</string>
++    <string name="egress_apps">Apps (%1$d)</string>
++    <string name="egress_relays">Relays (%1$d)</string>
++    <string name="egress_save">Save and enable</string>
++    <string name="egress_search">Search</string>
++    <string name="egress_empty">No matching items</string>
++    <string name="egress_unknown_relay">Saved relay</string>
++    <string name="egress_missing_relay">Unavailable in this profile. Uncheck to forget.</string>
++    <string name="egress_missing_app">Unavailable. Remove it before saving.</string>
++    <string name="egress_update_error">Update blocked. The APK, signature, version or routing protection check failed.</string>
++    <string name="egress_in_use">End the protected session and try again in 30 seconds.</string>
++    <string name="egress_busy">Routing protection is busy. Wait 30 seconds and retry.</string>
++</resources>
 diff --git a/app/src/main/res/values/url_test_progress.xml b/app/src/main/res/values/url_test_progress.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..c08ad1bd40d05a726e6b5563fff3510a413c1537
@@ -788,11 +1700,104 @@ index 0000000000000000000000000000000000000000..c08ad1bd40d05a726e6b5563fff3510a
 +    <string name="url_test_failed">Failed</string>
 +    <string name="url_test_canceled">Canceled</string>
 +</resources>
+diff --git a/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt b/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
+index f4093e33100c4c64ef420638bf550427a5772a3e..6f5c15562eee2c4cbeb58165378365964382df1f 100644
+--- a/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
++++ b/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
+@@ -1,5 +1,13 @@
+ package io.nekohasekai.sfa.vendor
+
++import android.os.SystemClock
++import io.nekohasekai.libbox.appEgressState
++import io.nekohasekai.sfa.R
++import io.nekohasekai.sfa.update.UpdateInfo
++import io.nekohasekai.sfa.update.EgressFiles
++import io.nekohasekai.sfa.update.EgressWindow
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ import android.content.Context
+ import io.nekohasekai.sfa.Application
+ import io.nekohasekai.sfa.bg.BoxService
+@@ -19,17 +27,18 @@ enum class InstallMethod {
+ object ApkInstaller {
+
+     private suspend fun stopServiceIfRunning() {
+-        val commandSocket = File(Application.application.filesDir, "command.sock")
+-        if (!commandSocket.exists()) {
++        val window = EgressWindow.INSTANCE
++        if (!window.running()) {
+             return
+         }
+         BoxService.stop()
+         repeat(20) {
+             delay(100)
+-            if (!commandSocket.exists()) {
++            if (!window.running()) {
+                 return
+             }
+         }
++        error(Application.application.getString(R.string.egress_in_use))
+     }
+
+     fun getConfiguredMethod(): InstallMethod {
+@@ -45,12 +54,35 @@ object ApkInstaller {
+         }
+     }
+
+-    suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod()) {
+-        stopServiceIfRunning()
+-        when (method) {
+-            InstallMethod.SHIZUKU -> ShizukuInstaller.install(apkFile)
+-            InstallMethod.ROOT -> RootInstaller.install(apkFile)
+-            InstallMethod.PACKAGE_INSTALLER -> SystemPackageInstaller.install(context, apkFile)
++    suspend fun install(
++        context: Context,
++        apkFile: File,
++        info: UpdateInfo,
++        background: Boolean = false,
++        method: InstallMethod = getConfiguredMethod(),
++    ) {
++        Application.application.awaitLibboxInitialization()
++        val verified = withContext(Dispatchers.IO) { EgressFiles.stage(context, apkFile, info) }
++        try {
++            val window = EgressWindow.INSTANCE
++            check(window.begin(SystemClock.elapsedRealtime(), background, appEgressState() == "ordinary")) {
++                context.getString(R.string.egress_in_use)
++            }
++            try {
++                // An import may have completed between sampling the mode
++                // and taking the installation lock. Recheck under the lock.
++                check(!background || appEgressState() == "ordinary") { context.getString(R.string.egress_in_use) }
++                stopServiceIfRunning()
++                when (method) {
++                    InstallMethod.SHIZUKU -> ShizukuInstaller.install(verified)
++                    InstallMethod.ROOT -> RootInstaller.install(verified)
++                    InstallMethod.PACKAGE_INSTALLER -> SystemPackageInstaller.install(context, verified)
++                }
++            } finally {
++                window.finish()
++            }
++        } finally {
++            verified.delete()
+         }
+     }
+
 diff --git a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
-index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de377c0aeb 100644
+index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802506dcb88 100644
 --- a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
 +++ b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
-@@ -6,7 +6,6 @@ import android.net.Uri
+@@ -1,12 +1,15 @@
+ package io.nekohasekai.sfa.vendor
+
+ import android.app.Activity
+-import android.content.Intent
+-import android.net.Uri
++import android.widget.Toast
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.lifecycleScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
  import android.util.Log
  import androidx.camera.core.ImageAnalysis
  import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -800,7 +1805,7 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de
  import io.nekohasekai.sfa.R
  import io.nekohasekai.sfa.bg.RootClient
  import io.nekohasekai.sfa.compose.screen.qrscan.QRCodeCropArea
-@@ -16,7 +15,6 @@ import io.nekohasekai.sfa.update.UpdateInfo
+@@ -16,7 +19,6 @@ import io.nekohasekai.sfa.update.UpdateInfo
  import io.nekohasekai.sfa.update.UpdateSource
  import io.nekohasekai.sfa.update.UpdateState
  import io.nekohasekai.sfa.update.UpdateTrack
@@ -808,7 +1813,24 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de
 
  object Vendor : VendorInterface {
      private const val TAG = "Vendor"
-@@ -97,15 +95,12 @@ object Vendor : VendorInterface {
+@@ -66,8 +68,14 @@ object Vendor : VendorInterface {
+             .setTitle(R.string.check_update)
+             .setMessage(message)
+             .setPositiveButton(R.string.update) { _, _ ->
+-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl))
+-                activity.startActivity(intent)
++                UpdateState.setUpdate(updateInfo)
++                (activity as? LifecycleOwner)?.lifecycleScope?.launch {
++                    try {
++                        withContext(Dispatchers.IO) { downloadAndInstall(activity, updateInfo.downloadUrl) }
++                    } catch (e: Exception) {
++                        Toast.makeText(activity, e.message ?: activity.getString(R.string.egress_update_error), Toast.LENGTH_LONG).show()
++                    }
++                }
+             }
+             .setNegativeButton(R.string.cancel, null)
+             .show()
+@@ -97,15 +105,12 @@ object Vendor : VendorInterface {
 
      override val hasCustomUpdate = true
 
@@ -829,7 +1851,7 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de
          }
      }
 
-@@ -134,12 +129,8 @@ object Vendor : VendorInterface {
+@@ -134,12 +139,9 @@ object Vendor : VendorInterface {
      }
 
      override suspend fun downloadAndInstall(context: android.content.Context, downloadUrl: String) {
@@ -839,8 +1861,120 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..886b17cbdf55c135cf8154c2427714de
 -        } else {
 -            ApkDownloader().use { it.download(downloadUrl) }
 -        }
+-        ApkInstaller.install(context, apkFile)
++        val info = checkNotNull(UpdateState.updateInfo.value?.takeIf { it.downloadUrl == downloadUrl })
 +        val cachedApk = cachedApkForUrl(UpdateState.cachedApkFile.value, Settings.cachedApkUrl, downloadUrl)
 +        val apkFile = cachedApk ?: ApkDownloader().use { it.download(downloadUrl) }
-         ApkInstaller.install(context, apkFile)
++        ApkInstaller.install(context, apkFile, info)
+     }
+ }
+diff --git a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
+index 8ef5e923a49462e25deff01e9b26de9d0f14f952..6a75c79bf2bd8c1b6734635bdc0500f7a869158d 100644
+--- a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
++++ b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
+@@ -1,5 +1,13 @@
+ package io.nekohasekai.sfa.vendor
+
++import android.os.SystemClock
++import io.nekohasekai.libbox.appEgressState
++import io.nekohasekai.sfa.R
++import io.nekohasekai.sfa.update.UpdateInfo
++import io.nekohasekai.sfa.update.EgressFiles
++import io.nekohasekai.sfa.update.EgressWindow
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ import android.content.Context
+ import io.nekohasekai.sfa.Application
+ import io.nekohasekai.sfa.bg.RootClient
+@@ -29,10 +37,34 @@ object ApkInstaller {
+         }
+     }
+
+-    suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod()) {
+-        when (method) {
+-            InstallMethod.ROOT -> RootInstaller.install(apkFile)
+-            InstallMethod.PACKAGE_INSTALLER -> SystemPackageInstaller.install(context, apkFile)
++    suspend fun install(
++        context: Context,
++        apkFile: File,
++        info: UpdateInfo,
++        background: Boolean = false,
++        method: InstallMethod = getConfiguredMethod(),
++    ) {
++        Application.application.awaitLibboxInitialization()
++        val verified = withContext(Dispatchers.IO) { EgressFiles.stage(context, apkFile, info) }
++        try {
++            val window = EgressWindow.INSTANCE
++            check(window.begin(SystemClock.elapsedRealtime(), background, appEgressState() == "ordinary")) {
++                context.getString(R.string.egress_in_use)
++            }
++            try {
++                // An import may have completed between sampling the mode
++                // and taking the installation lock. Recheck under the lock.
++                check(!background || appEgressState() == "ordinary") { context.getString(R.string.egress_in_use) }
++                check(!window.running()) { context.getString(R.string.egress_busy) }
++                when (method) {
++                    InstallMethod.ROOT -> RootInstaller.install(verified)
++                    InstallMethod.PACKAGE_INSTALLER -> SystemPackageInstaller.install(context, verified)
++                }
++            } finally {
++                window.finish()
++            }
++        } finally {
++            verified.delete()
+         }
+     }
+
+diff --git a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
+index 0cae2ea7494bacc87e44d242aaa5b701e82c20fe..e588714b6569400db583f6e67a27f82c21b87d84 100644
+--- a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
++++ b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
+@@ -1,8 +1,12 @@
+ package io.nekohasekai.sfa.vendor
+
+ import android.app.Activity
+-import android.content.Intent
+-import android.net.Uri
++import android.widget.Toast
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.lifecycleScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import android.util.Log
+ import androidx.camera.core.ImageAnalysis
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder
+@@ -64,8 +68,14 @@ object Vendor : VendorInterface {
+             .setTitle(R.string.check_update)
+             .setMessage(message)
+             .setPositiveButton(R.string.update) { _, _ ->
+-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl))
+-                activity.startActivity(intent)
++                UpdateState.setUpdate(updateInfo)
++                (activity as? LifecycleOwner)?.lifecycleScope?.launch {
++                    try {
++                        withContext(Dispatchers.IO) { downloadAndInstall(activity, updateInfo.downloadUrl) }
++                    } catch (e: Exception) {
++                        Toast.makeText(activity, e.message ?: activity.getString(R.string.egress_update_error), Toast.LENGTH_LONG).show()
++                    }
++                }
+             }
+             .setNegativeButton(R.string.cancel, null)
+             .show()
+@@ -115,12 +125,9 @@ object Vendor : VendorInterface {
+     }
+
+     override suspend fun downloadAndInstall(context: android.content.Context, downloadUrl: String) {
+-        val cachedApk = UpdateState.cachedApkFile.value
+-        val apkFile = if (cachedApk != null && cachedApk.exists() && cachedApk.length() > 0) {
+-            cachedApk
+-        } else {
+-            ApkDownloader().use { it.download(downloadUrl) }
+-        }
+-        ApkInstaller.install(context, apkFile)
++        val info = checkNotNull(UpdateState.updateInfo.value?.takeIf { it.downloadUrl == downloadUrl })
++        val cachedApk = cachedApkForUrl(UpdateState.cachedApkFile.value, Settings.cachedApkUrl, downloadUrl)
++        val apkFile = cachedApk ?: ApkDownloader().use { it.download(downloadUrl) }
++        ApkInstaller.install(context, apkFile, info)
      }
  }

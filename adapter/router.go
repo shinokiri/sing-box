@@ -47,6 +47,7 @@ type PreMatchResult struct {
 	Destination   netip.AddrPort
 	UDPTimeout    time.Duration
 	NewTracker    func() tun.FlowTracker
+	VerifyOwner   func() bool
 	RouteContexts []context.Context
 	// RejectTimeout bounds a transient failure; policy rejections use zero.
 	RejectTimeout time.Duration
@@ -88,7 +89,7 @@ func judgeFlow(preMatch func(InboundContext, []byte) PreMatchResult, metadata In
 				return tun.FlowVerdict{Action: tun.ActionReject}
 			}
 		}
-		verdict := tun.FlowVerdict{Action: tun.ActionFlow, Port: port, UDPTimeout: result.UDPTimeout, NewTracker: result.NewTracker, RouteContexts: result.RouteContexts}
+		verdict := tun.FlowVerdict{Action: tun.ActionFlow, Port: port, UDPTimeout: result.UDPTimeout, NewTracker: result.NewTracker, VerifyOwner: result.VerifyOwner, RouteContexts: result.RouteContexts}
 		if result.Destination.IsValid() {
 			destinationPort := result.Destination.Port()
 			if networkName == N.NetworkICMP {
@@ -106,7 +107,7 @@ func judgeFlow(preMatch func(InboundContext, []byte) PreMatchResult, metadata In
 		if !isPort {
 			return tun.FlowVerdict{Action: tun.ActionBypass}
 		}
-		return tun.FlowVerdict{Action: tun.ActionBypass, Port: port, UDPTimeout: result.UDPTimeout, NewTracker: result.NewTracker}
+		return tun.FlowVerdict{Action: tun.ActionBypass, Port: port, UDPTimeout: result.UDPTimeout, NewTracker: result.NewTracker, VerifyOwner: result.VerifyOwner}
 	case PreMatchHijackDNS:
 		return tun.FlowVerdict{Action: tun.ActionHijackDNS}
 	default:

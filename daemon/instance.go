@@ -6,6 +6,7 @@ import (
 
 	"github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/appegress"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
@@ -24,6 +25,7 @@ import (
 )
 
 type Instance struct {
+	appEgressDigest       string
 	ctx                   context.Context
 	cancel                context.CancelFunc
 	instance              *box.Box
@@ -45,6 +47,9 @@ func (s *StartedService) CheckConfig(ctx context.Context, configContent string) 
 	ctx = service.ExtendContext(ctx)
 	options, err := parseConfig(ctx, configContent)
 	if err != nil {
+		return err
+	}
+	if _, err = appegress.Apply(ctx, &options); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -102,6 +107,11 @@ func (s *StartedService) newInstance(ctx context.Context, profileContent string,
 			}
 		}
 	}
+	receipt, err := appegress.Apply(ctx, &options)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	if s.oomKillerEnabled {
 		if !common.Any(options.Services, func(it option.Service) bool {
 			return it.Type == C.TypeOOMKiller
@@ -121,6 +131,7 @@ func (s *StartedService) newInstance(ctx context.Context, profileContent string,
 	urlTestHistoryStorage := urltest.NewHistoryStorage()
 	ctx = service.ContextWithPtr(ctx, urlTestHistoryStorage)
 	i := &Instance{
+		appEgressDigest:       receipt,
 		ctx:                   ctx,
 		cancel:                cancel,
 		urlTestHistoryStorage: urlTestHistoryStorage,
@@ -219,4 +230,15 @@ func parseConfig(ctx context.Context, configContent string) (option.Options, err
 		return option.Options{}, E.Cause(err, "decode config")
 	}
 	return options, nil
+}
+
+// ActiveEgressDigest comes from the running instance, never a config check,
+// a persisted setting, an earlier session or a partially started service.
+func (s *StartedService) ActiveEgressDigest() string {
+	s.serviceAccess.RLock()
+	defer s.serviceAccess.RUnlock()
+	if s.instance == nil || s.serviceStatus.Status != ServiceStatus_STARTED {
+		return ""
+	}
+	return s.instance.appEgressDigest
 }

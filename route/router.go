@@ -39,6 +39,8 @@ type Router struct {
 	httpClientManager             adapter.HTTPClientManager
 	rules                         []adapter.Rule
 	staticFindProcessLevel        process.FindLevel
+	freshOwner                    bool
+	appGuard                      *option.AppGuard
 	ruleSetFindProcessLevel       atomic.Uint32
 	ruleSetFindProcessLevelAccess sync.Mutex
 	hasUpdatableRuleSet           bool
@@ -57,10 +59,12 @@ type Router struct {
 
 func NewRouter(ctx context.Context, logFactory log.Factory, options option.RouteOptions, dnsOptions option.DNSOptions) *Router {
 	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
+	freshOwner := hasRule(options.Rules, func(rule option.DefaultRule) bool { return rule.AppScope != nil }) ||
+		hasDNSRule(dnsOptions.Rules, func(rule option.DefaultDNSRule) bool { return rule.AppScope != nil })
 	var findProcessLevel process.FindLevel
 	if options.FindProcess || hasRule(options.Rules, isProcessPathRule) || hasDNSRule(dnsOptions.Rules, isProcessPathDNSRule) {
 		findProcessLevel = process.FindLevelPath
-	} else if hasRule(options.Rules, isProcessOwnerRule) || hasDNSRule(dnsOptions.Rules, isProcessOwnerDNSRule) || C.IsAndroid && platformInterface != nil {
+	} else if freshOwner || hasRule(options.Rules, isProcessOwnerRule) || hasDNSRule(dnsOptions.Rules, isProcessOwnerDNSRule) || C.IsAndroid && platformInterface != nil {
 		findProcessLevel = process.FindLevelOwner
 	}
 	return &Router{
@@ -76,6 +80,8 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.Route
 		rules:                  make([]adapter.Rule, 0, len(options.Rules)),
 		ruleSetMap:             make(map[string]adapter.RuleSet),
 		staticFindProcessLevel: findProcessLevel,
+		freshOwner:             freshOwner,
+		appGuard:               options.AppGuard,
 		needFindNeighbor:       hasRule(options.Rules, isNeighborRule) || hasDNSRule(dnsOptions.Rules, isNeighborDNSRule) || hasLocalNeighborDNSServer(dnsOptions.Servers) || options.FindNeighbor,
 		leaseFiles:             options.DHCPLeaseFiles,
 		pauseManager:           service.FromContext[pause.Manager](ctx),

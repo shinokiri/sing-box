@@ -4,6 +4,8 @@ gradle.beforeProject { project ->
         project.extensions.getByName("androidComponents").finalizeDsl { android ->
             // AGP 9 creates unit tests only for the selected test build type.
             android.testBuildType = "release"
+            // CI signs the inspected bytes on a separate, trusted runner.
+            android.buildTypes.getByName("release").signingConfig = null
             android.defaultConfig.minSdk = 36
             android.ndkVersion = "29.0.14206865"
             // Load page-aligned libraries directly from the APK, without an

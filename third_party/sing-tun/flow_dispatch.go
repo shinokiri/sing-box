@@ -93,6 +93,7 @@ type forwardFlow struct {
 	udpTimeout    time.Duration
 	tracker       FlowTracker
 	routeContexts []context.Context
+	verifyOwner   func() bool
 	udpMapping    *udpMapping
 	// Intrusive association list, protected by nat.udpAccess. Removed tuples
 	// leave this list even while their peer aliases remain reserved.
@@ -587,6 +588,7 @@ func (d *ForwardDispatcher) createFlow(packet *forwardPacket, verdict FlowVerdic
 		protocol:                 packet.protocol,
 		udpTimeout:               udpTimeout,
 		routeContexts:            verdict.RouteContexts,
+		verifyOwner:              verdict.VerifyOwner,
 		clientAddress:            packet.source.Addr(),
 		clientSelector:           packet.source.Port(),
 		clientDestinationAddress: clientDestinationAddress,
@@ -701,6 +703,10 @@ func (s *ForwardDispatcher) stageTooBig(packet []byte, mtu uint32) {
 
 func (d *ForwardDispatcher) forwardToPort(flow *forwardFlow, packet *forwardPacket, raw []byte) {
 	if !flow.IsActive() {
+		return
+	}
+	if flow.verifyOwner != nil && (flow.protocol == uint8(header.UDPProtocolNumber) || packet.tcpFlags&header.TCPFlagSyn != 0) && !flow.verifyOwner() {
+		flow.CloseFlow()
 		return
 	}
 	d.portOutput.flow = flow

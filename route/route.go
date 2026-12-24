@@ -150,6 +150,9 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		selectedOutbound = r.outbound.Default()
 	}
 	chain, err := resolveOutbound(selectedOutbound, &metadata)
+	if err == nil && !r.acceptsExit(&metadata, chain) {
+		err = errUnexpectedExit
+	}
 	if err != nil {
 		buf.ReleaseMulti(buffers)
 		return err
@@ -279,6 +282,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	}
 	// TODO: move to UoT
 	metadata.Network = N.NetworkUDP
+	conn = r.guardPacketConn(ctx, conn, &metadata)
 
 	if metadata.InboundType == C.TypeTun && metadata.Protocol == C.ProtocolDNS {
 		return r.hijackDNSPacket(ctx, conn, nil, metadata, onClose)
@@ -326,6 +330,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		selectedOutbound = r.outbound.Default()
 	}
 	chain, err := resolveOutbound(selectedOutbound, &metadata)
+	if err == nil && !r.acceptsExit(&metadata, chain) {
+		err = errUnexpectedExit
+	}
 	if err != nil {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err
@@ -425,6 +432,9 @@ func (r *Router) PreMatchContext(ctx context.Context, metadata adapter.InboundCo
 			applyRouteOptionsOverride(&metadata, &action.RuleActionRouteOptions)
 			return r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
 		case *R.RuleActionBypass:
+			if r.protected(&metadata) {
+				return adapter.PreMatchResult{Action: adapter.PreMatchReject}
+			}
 			applyRouteOptionsOverride(&metadata, &action.RuleActionRouteOptions)
 			if action.Outbound == "" {
 				if metadata.Destination.IsDomain() || metadata.Destination != packetDestination {
@@ -527,6 +537,9 @@ func (r *Router) preMatchFlow(ctx context.Context, metadata *adapter.InboundCont
 		outbound = selectedOutbound
 		chain = append(chain, outbound)
 	}
+	if !r.acceptsExit(metadata, chain) {
+		return adapter.PreMatchResult{Action: adapter.PreMatchReject}
+	}
 	if !common.Contains(outbound.Network(), metadata.Network) {
 		return continueResult
 	}
@@ -536,10 +549,18 @@ func (r *Router) preMatchFlow(ctx context.Context, metadata *adapter.InboundCont
 		return continueResult
 	}
 	flowAction := flowOutbound.PreMatchFlow(metadata.Network, metadata.Destination.Addr)
+	if flowAction == adapter.PreMatchBypass && r.protected(metadata) {
+		return adapter.PreMatchResult{Action: adapter.PreMatchReject}
+	}
 	if flowAction != adapter.PreMatchFlow {
 		return adapter.PreMatchResult{Action: flowAction, Outbound: outbound}
 	}
 	result := adapter.PreMatchResult{Action: adapter.PreMatchFlow, Outbound: outbound, RouteContexts: routeContexts}
+	if r.freshOwner && metadata.InboundType == C.TypeTun && (metadata.Network == N.NetworkUDP || metadata.Network == N.NetworkTCP) {
+		check := r.pinOwner(metadata)
+		original := packetDestination.AddrPort()
+		result.VerifyOwner = func() bool { return check(original) }
+	}
 	if metadata.Network == N.NetworkUDP {
 		if metadata.UDPTimeout > 0 {
 			result.UDPTimeout = metadata.UDPTimeout
@@ -573,6 +594,9 @@ func (r *Router) preMatchFlow(ctx context.Context, metadata *adapter.InboundCont
 			return adapter.PreMatchResult{Action: adapter.PreMatchReject}
 		}
 		flowAction = flowOutbound.PreMatchFlow(metadata.Network, newDestination)
+		if flowAction == adapter.PreMatchBypass && r.protected(metadata) {
+			return adapter.PreMatchResult{Action: adapter.PreMatchReject}
+		}
 		if flowAction != adapter.PreMatchFlow {
 			return adapter.PreMatchResult{Action: flowAction, Outbound: outbound}
 		}
