@@ -20,6 +20,9 @@ type FlowVerdict struct {
 	UDPTimeout   time.Duration
 	NewTracker   func() FlowTracker
 	NewInspector func() Inspector
+	// VerifyOwner is optional. A stale assignment invalidates the flow before
+	// an outbound datagram or a second TCP connection uses its old port.
+	VerifyOwner func() bool
 	// Cancellation invalidates the route without installing a drop tombstone.
 	// Contexts are shared by a group's flows and are never canceled by the flow.
 	RouteContexts []context.Context

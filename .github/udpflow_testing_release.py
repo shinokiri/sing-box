@@ -21,7 +21,7 @@ def plan():
     current, _ = snapshot()
     event = os.environ["GITHUB_EVENT_NAME"]
     if event == "pull_request":
-        output(build=True, publish=False, source=json.dumps(current), reason="pull-request")
+        output(build=False, publish=False, source=json.dumps(current), reason="pull-request")
         return
     if event == "workflow_dispatch" and os.environ["GITHUB_REF"] != f"refs/heads/{BRANCH}":
         # Maintainers can validate a pinned branch if PR event delivery is delayed.
@@ -43,7 +43,7 @@ def plan():
         raise ValueError("Testing release must be marked as a prerelease")
     if published and source != current:
         raise ValueError("A newer fork release is already public but its source manifest is not adopted; reconcile the branch before publishing")
-    build = not published or event == "push" or os.environ.get("FORCE_BUILD") == "true"
+    build = not published or (event == "workflow_dispatch" and os.environ.get("FORCE_BUILD") == "true")
     reason = "new-upstream-release" if source != current else "unpublished-fork-revision" if not published else "verify-current-source" if build else "already-published"
     output(build=build, publish=not published, source=json.dumps(source), reason=reason)
     print(f"{reason}: {version}")
@@ -100,6 +100,8 @@ def publish():
     repository = os.environ["GITHUB_REPOSITORY"]
     state = json.loads((Path(os.environ["RUNNER_TEMP"]) / "udpflow-source.json").read_text())
     metadata = json.loads(Path("dist/android/SFA-version-metadata.json").read_text())
+    from egress_release import check
+    check(Path("dist/android"))
     expected = {"core_commit": state["commit"], "version_name": state["version"], "upstream_commit": state["upstream_commit"], "android_client_commit": state["android_client_commit"]}
     if any(metadata.get(key) != value for key, value in expected.items()):
         raise ValueError("Release metadata does not describe the tested snapshot")
@@ -113,7 +115,10 @@ def publish():
     notes = Path(os.environ["RUNNER_TEMP"]) / "udpflow-testing-notes.md"
     notes.write_text(
         f"基于上游 [`v{state['upstream_version']}`（{state['upstream_commit'][:7]}）](https://github.com/{UPSTREAM}/commit/{state['upstream_commit']}) 的开发快照，包含现有 UDP flow 修复。\n\n"
-        "Android 16+（API 36）ARM64 签名 APK，沿用本仓库签名；versionCode 递增，可覆盖安装。此 Release 标记为预发布，客户端可选择测试更新通道。\n\n"
+        "Android 16+（API 36）ARM64 APK，沿用本仓库签名，递增版本号，可覆盖安装。此 Release 标记为预发布，客户端可选择测试更新通道。\n\n"
+        "## 应用路由保护\n\n"
+        "本版加入可选的应用路由保护。普通用户升级后默认沿用现有分流。已经使用 `1.15.0-beta.4-udpflow.2.preview` 的用户可从测试通道覆盖升级，保留原来的应用和中转选择。无需卸载或清除数据。\n\n"
+        "如需启用，停止 VPN 后在应用设置中选择应用和允许的 Snell v6 中转，保存并重新连接。升级后请检查保护状态。选择只保存在本机。中转地址、端口或应用身份改变后，请重新选择。保护限于进入 VPN 的流量，缺少可用中转或解析器时会阻止受保护流量。\n\n"
         "## 各版本变更与验证记录\n\n"
         "beta.5 支持用对象引用出站和端点，原有字符串写法仍然有效。现在可以在路由规则或选择器中指定 WireGuard 的 `peer` 或 Tailscale 的 `exit_node`。WireGuard 的 `allowed_ips` 已弃用，上游计划在 1.17.0 移除。\n\n"
         "Tailscale 可自定义 DERP，并为中继与直连分别配置拨号器。OpenConnect 新增 F5 SAML 登录。MASQUE 服务端默认不接受客户端通告的路由，需按用户配置 `allowed_routes`。使用 MASQUE 客户端或 Tailcat 的用户请查看[上游配置迁移说明](https://github.com/SagerNet/sing-box/releases/tag/v1.15.0-beta.5)。\n\n"

@@ -8,6 +8,43 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class UdpflowUpdateTest {
+    private fun guarded(code: Int, version: String) =
+        GitHubUpdateChecker.VersionMetadata(code, version, "1".repeat(64), 2)
+
+    @Test
+    fun ignoresUnguardedOrDamagedMetadata() {
+        val valid = guarded(1000061, "1.14.0-udpflow")
+        for (metadata in listOf(valid.copy(guardApi = 1), valid.copy(guardApi = 0), valid.copy(apkSha256 = ""))) {
+            assertNull(selectUdpflowUpdate(listOf(release()), UpdateTrack.STABLE, 1000060) { metadata })
+        }
+        val chosen = checkNotNull(selectUdpflowUpdate(listOf(release()), UpdateTrack.STABLE, 1000060) { valid })
+        assertEquals(valid.guardApi, chosen.guardApi)
+        assertEquals(valid.apkSha256, chosen.apkSha256)
+    }
+
+    @Test
+    fun betaOffersOneGuardedRevisionToPreviewAndOrdinaryClients() {
+        val ordinary = "1.15.0-beta.5-udpflow.1"
+        val guardedRevision = "1.15.0-beta.5-udpflow.2"
+        val entries = listOf(ordinary, guardedRevision).map { release(it).copy(prerelease = true) }
+        val candidate = guarded(1000446, guardedRevision)
+        for (current in listOf(1000431, 1000444, 1000446)) {
+            for (feed in listOf(entries, entries.reversed())) {
+                val update = selectUdpflowUpdate(feed, UpdateTrack.BETA, current) {
+                    if (it.tagName == "v$ordinary") GitHubUpdateChecker.VersionMetadata(1000444, ordinary) else candidate
+                }
+                if (current < candidate.versionCode) {
+                    assertEquals(guardedRevision, update?.versionName)
+                    assertEquals(candidate.apkSha256, update?.apkSha256)
+                    assertEquals(candidate.guardApi, update?.guardApi)
+                } else {
+                    assertNull(update)
+                }
+                assertNull(selectUdpflowUpdate(feed, UpdateTrack.STABLE, current) { candidate })
+            }
+        }
+    }
+
     private fun release(version: String = "1.14.0-udpflow") = GitHubUpdateChecker.GitHubRelease(
         tagName = "v$version",
         htmlUrl = "https://github.com/shinokiri/sing-box/releases/tag/v$version",
@@ -36,7 +73,7 @@ class UdpflowUpdateTest {
             var metadataRequests = 0
             val update = selectUdpflowUpdate(releases, UpdateTrack.STABLE, currentCode) {
                 metadataRequests++
-                GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
+                guarded(1000061, "1.14.0-udpflow")
             }
             assertEquals(listOf(GitHubUpdateChecker.LATEST_RELEASE_URL), urls)
             assertEquals(1, metadataRequests)
@@ -71,7 +108,7 @@ class UdpflowUpdateTest {
     @Test
     fun higherVersionCodeWithTheSameDisplayNameIsAnUpdate() {
         val update = selectUdpflowUpdate(listOf(release()), UpdateTrack.STABLE, 1000060) {
-            GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
+            guarded(1000061, "1.14.0-udpflow")
         }
         assertEquals(1000061, update?.versionCode)
         assertEquals("1.14.0-udpflow", update?.versionName)
@@ -89,7 +126,7 @@ class UdpflowUpdateTest {
         for (index in 1 until versions.size) {
             val update = selectUdpflowUpdate(releases.take(index + 1).reversed(), UpdateTrack.STABLE, 1000061 + index) {
                 val version = it.tagName.removePrefix("v")
-                GitHubUpdateChecker.VersionMetadata(1000062 + versions.indexOf(version), version)
+                guarded(1000062 + versions.indexOf(version), version)
             }
             assertEquals(versions[index], update?.versionName)
             assertEquals(1000062 + index, update?.versionCode)
@@ -102,7 +139,7 @@ class UdpflowUpdateTest {
     fun doesNotOfferAnUninstallableEqualOrLowerCode() {
         for (code in listOf(0, 730, 1000060)) {
             assertNull(selectUdpflowUpdate(listOf(release("1.15.0-udpflow")), UpdateTrack.STABLE, 1000060) {
-                GitHubUpdateChecker.VersionMetadata(code, "1.15.0-udpflow")
+                guarded(code, "1.15.0-udpflow")
             })
         }
     }
@@ -119,7 +156,7 @@ class UdpflowUpdateTest {
     @Test
     fun betaTrackCanSelectAPrerelease() {
         val update = selectUdpflowUpdate(listOf(release().copy(prerelease = true)), UpdateTrack.BETA, 1000060) {
-            GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
+            guarded(1000061, "1.14.0-udpflow")
         }
         assertEquals(true, update?.isPrerelease)
     }
@@ -130,8 +167,8 @@ class UdpflowUpdateTest {
         val update = selectUdpflowUpdate(releases, UpdateTrack.BETA, 1000060) {
             when (it.tagName) {
                 "v1.14.2-udpflow" -> null
-                "v1.14.1-udpflow" -> GitHubUpdateChecker.VersionMetadata(1000063, "1.14.1-udpflow")
-                else -> GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
+                "v1.14.1-udpflow" -> guarded(1000063, "1.14.1-udpflow")
+                else -> guarded(1000061, "1.14.0-udpflow")
             }
         }
         assertEquals("1.14.0-udpflow", update?.versionName)
@@ -142,8 +179,8 @@ class UdpflowUpdateTest {
         val releases = listOf(release(), release("1.14.1-udpflow"))
         for (ordered in listOf(releases, releases.reversed())) {
             val update = selectUdpflowUpdate(ordered, UpdateTrack.STABLE, 1000060) {
-                if (it.tagName == "v1.14.0-udpflow") GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
-                else GitHubUpdateChecker.VersionMetadata(1000062, "1.14.1-udpflow")
+                if (it.tagName == "v1.14.0-udpflow") guarded(1000061, "1.14.0-udpflow")
+                else guarded(1000062, "1.14.1-udpflow")
             }
             assertEquals("1.14.1-udpflow", update?.versionName)
         }
@@ -152,10 +189,10 @@ class UdpflowUpdateTest {
     @Test
     fun rejectsMetadataFromAnotherReleaseAndWrongArchitecture() {
         assertNull(selectUdpflowUpdate(listOf(release()), UpdateTrack.STABLE, 1000060) {
-            GitHubUpdateChecker.VersionMetadata(1000061, "1.14.1-udpflow")
+            guarded(1000061, "1.14.1-udpflow")
         })
         assertNull(selectUdpflowUpdate(listOf(release().copy(assets = release().assets.drop(1))), UpdateTrack.STABLE, 1000060) {
-            GitHubUpdateChecker.VersionMetadata(1000061, "1.14.0-udpflow")
+            guarded(1000061, "1.14.0-udpflow")
         })
     }
 }

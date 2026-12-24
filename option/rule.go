@@ -138,6 +138,8 @@ func logicalProperties(node *schema.Node, nestedRef *schema.Node) {
 }
 
 type RawDefaultRule struct {
+	// Installed by the client after parsing. Profiles cannot declare or override this condition.
+	AppScope                 *AppScope                                                                   `json:"-"`
 	Inbound                  badoption.Listable[string]                                                  `json:"inbound,omitempty" reference:"inbound"`
 	IPVersion                int                                                                         `json:"ip_version,omitempty" enum:"4,6"`
 	Network                  badoption.Listable[string]                                                  `json:"network,omitempty" enum:"tcp,udp,icmp"`

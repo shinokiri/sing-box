@@ -46,17 +46,41 @@ jobs:
           FORCE_BUILD: ${{ inputs.force_build }}
         run: python3 .github/udpflow_testing_release.py plan
 
-  build:
-    name: Test, build and release ARM64
+  review:
+    name: Check routing and Android sources
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && needs.plan.outputs.build == 'false')
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-    env:
-      # Exercise Android changes on in-repository PRs before merging.
-      # Fork PRs run core checks without access to signing secrets.
-      BUILD_ANDROID: ${{ github.ref == 'refs/heads/udpflow-testing' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check pinned client and apply the Android patch
+        id: source
+        env:
+          PUBLISH_RELEASE: 'false'
+          TESTING_SOURCE: ${{ needs.plan.outputs.source }}
+        run: python3 .github/udpflow_testing_release.py prepare
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.source.outputs.go_version }}
+          cache: false
+      - name: Check the patched modules and protected routes
+        run: |
+          sh .github/check_local_patches.sh
+          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s ./common/appegress
+          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -run '^TestApp' ./route
+
+  build:
+    name: Test and build unsigned ARM64
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
         with:
@@ -132,6 +156,10 @@ jobs:
           name: snell-hello-receiver-candidate
           path: dist/hello-receiver/
           if-no-files-found: error
+      - name: Test app routing, policy migration and service reload
+        run: |
+          test -z "$(gofmt -l common/appegress/*.go experimental/libbox/app_egress*.go)"
+          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -count=2 -timeout=240s ./common/appegress ./experimental/libbox ./daemon
       - name: Test URLTest progress and task lifecycle
         run: go test -race -count=3 -timeout=180s ./common/urltest ./protocol/group ./daemon
       - name: Test Android platform TCP Fast Open
@@ -182,22 +210,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Android NDK
-        if: env.BUILD_ANDROID == 'true'
         id: ndk
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r29
       - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
-        if: env.BUILD_ANDROID == 'true'
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
-        if: env.BUILD_ANDROID == 'true'
         with:
           cache-provider: basic
       - name: Set up the Kotlin compiler for sing-ffi
-        if: env.BUILD_ANDROID == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.4.10/kotlin-compiler-2.4.10.zip -o kotlin.zip
@@ -206,7 +230,6 @@ jobs:
           echo "$PWD/kotlinc/bin" >> "$GITHUB_PATH"
           echo "KOTLIN_HOME=$PWD/kotlinc" >> "$GITHUB_ENV"
       - name: Build Android 16 ARM64 library with Naive
-        if: env.BUILD_ANDROID == 'true'
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           GOTOOLCHAIN: local
@@ -216,40 +239,70 @@ jobs:
             --platform android-main --target android/arm64 \
             --set "VERSION=$version" --set "OUT=$PWD/clients/android/app/libs"
           test -s clients/android/app/libs/libbox.aar
-      - name: Install signing key
-        if: env.BUILD_ANDROID == 'true'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          test -n "$KEYSTORE_BASE64"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > clients/android/app/release.keystore
-          chmod 600 clients/android/app/release.keystore
-      - name: Test client startup and updates, then build APK
-        if: env.BUILD_ANDROID == 'true'
+      - name: Test client startup and updates, then build an unsigned APK
         working-directory: clients/android
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
         run: ./gradlew --build-cache --parallel --init-script ../../.github/android-arm64.init.gradle :app:testOtherReleaseUnitTest :app:assembleOtherRelease
       - name: Save Android unit test results
-        if: always() && env.BUILD_ANDROID == 'true'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: android-unit-test-results
           path: clients/android/app/build/test-results/testOtherReleaseUnitTest/*.xml
           if-no-files-found: ignore
       - name: Verify APK and record its sources
-        if: env.BUILD_ANDROID == 'true'
         run: python3 .github/verify_android_apk.py
       - uses: actions/upload-artifact@v4
-        if: env.BUILD_ANDROID == 'true'
         with:
-          name: binary-android-arm64
+          name: unsigned-android-arm64
           path: dist/android/
           if-no-files-found: error
           compression-level: 0
-      - name: Publish the tested development snapshot
-        if: env.BUILD_ANDROID == 'true' && needs.plan.outputs.publish == 'true'
+      - name: Save the tested source identity
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          TESTING_SOURCE: ${{ needs.plan.outputs.source }}
+        run: python3 .github/egress_handoff.py export
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.publish == 'true'
+        with:
+          name: tested-commit
+          path: dist/handoff/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Sign the tested ARM64 APK and publish
+    needs: [plan, build]
+    if: github.ref == 'refs/heads/udpflow-testing' && github.event_name != 'pull_request' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Keep the existing Android signing credentials out of Gradle.
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-commit
+          path: dist/handoff/
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-android-arm64
+          path: dist/android/
+      - name: Verify commit, run number and release plan
+        env:
+          TESTING_SOURCE: ${{ needs.plan.outputs.source }}
+        run: /usr/bin/python3 .github/egress_handoff.py import
+      - name: Sign only the verified package outside Gradle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
+        run: /usr/bin/python3 .github/sign_android.py
+      - name: Publish the signed development snapshot
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/udpflow_testing_release.py publish
+        run: /usr/bin/python3 .github/udpflow_testing_release.py publish

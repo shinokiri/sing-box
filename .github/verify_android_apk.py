@@ -1,4 +1,4 @@
-"""Check the signed APK, then collect it with matching source metadata."""
+"""Check the unsigned APK, then collect it with matching source metadata."""
 
 import hashlib
 import json
@@ -61,49 +61,88 @@ def verify_native_libraries(archive):
         report = inspect_elf(archive.read(entry))
         if report["android_api"] is not None and report["android_api"] > 36:
             raise ValueError(f"Native dependency requires newer than Android 16: {entry.filename}")
-        reports[entry.filename] = report
+        reports[entry.filename] = {**report, "sha256": hashlib.sha256(archive.read(entry)).hexdigest()}
     box = reports[box_name]
     if box["android_api"] != 35 or not box["relr"]:
         raise ValueError(f"Expected libbox built with native API 35 and RELR: {box}")
     return reports
 
 
+def build_tools():
+    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
+    return max(
+        (path for path in (sdk / "build-tools").iterdir() if all(part.isdigit() for part in path.name.split("."))),
+        key=lambda path: tuple(map(int, path.name.split("."))),
+    )
+
+
+def check_guard_marker(manifest):
+    # aapt2 emits one indented element per E: line. Only application-level
+    # metadata is returned by PackageManager.getApplicationInfo().
+    stack, entries = [], []
+    for line in manifest.splitlines():
+        element = re.match(r"^(\s*)E:\s+([\w.-]+)", line)
+        if element:
+            depth, tag = len(element[1]), element[2]
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            stack.append((depth, tag, []))
+            if [item[1] for item in stack[-2:]] == ["application", "meta-data"]:
+                entries.append(stack[-1][2])
+        elif stack and line.strip().startswith("A:"):
+            stack[-1][2].append(line)
+    matches = [lines for lines in entries
+               if any(re.search(r'android:name\([^)]*\)="io\.nekohasekai\.sfa\.APP_EGRESS_API"', line)
+                      for line in lines)]
+    if len(matches) != 1 or not any(re.search(r'android:value\([^)]*\)="SFA-GUARD-2"(?: \(Raw: "SFA-GUARD-2"\))?\s*$', line)
+                                    for line in matches[0]):
+        raise ValueError("Missing or invalid app protection API marker")
+
+
+def check_manifest(badging, manifest, code, version):
+    check_guard_marker(manifest)
+    first = badging.splitlines()[0]
+    for field, value in (("name", "io.nekohasekai.sfa"), ("versionCode", code), ("versionName", version)):
+        if f"{field}='{value}'" not in first:
+            raise ValueError(f"APK {field} does not match the release")
+    if not {"sdkVersion:'36'", "minSdkVersion:'36'"}.intersection(badging.splitlines()):
+        raise ValueError("Expected the Android 16 (API 36) APK")
+    if not re.search(r"android:extractNativeLibs\([^)]*\)=false\b", manifest):
+        raise ValueError("APK must disable native library extraction")
+    if ("application-debuggable" in badging or "testOnly=" in badging or "split='" in first
+            or "android:sharedUserId" in manifest or "io.nekohasekai.sfa.bg.VPNService" not in manifest
+            or re.search(r"android:(?:testOnly|debuggable)\([^)]*\)=true\b", manifest)):
+        raise ValueError("Expected an independent, non-debug SFA VPN build")
+
+
+def check_layout(apk, tools, code, version):
+    import egress_release
+    with ZipFile(apk) as archive:
+        native_libraries = verify_native_libraries(archive)
+        egress_release.inspect_guard(archive)
+    subprocess.run([tools/"zipalign", "-c", "-P", "16", "4", apk], check=True)
+    badging = subprocess.check_output([tools/"aapt2", "dump", "badging", apk], text=True)
+    manifest = subprocess.check_output([tools/"aapt2", "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], text=True)
+    check_manifest(badging, manifest, code, version)
+    return native_libraries
+
+
 def main():
     client = Path("clients/android")
     apks = list((client / "app/build/outputs/apk/other/release").glob("*.apk"))
     if len(apks) != 1:
-        raise ValueError(f"Expected one ARM64 APK, found {apks}")
+        raise ValueError(f"Expected one unsigned ARM64 APK, found {apks}")
     apk = apks[0]
-    with ZipFile(apk) as archive:
-        native_libraries = verify_native_libraries(archive)
-
-    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
-    build_tools = max(
-        (path for path in (sdk / "build-tools").iterdir() if all(part.isdigit() for part in path.name.split("."))),
-        key=lambda path: tuple(map(int, path.name.split("."))),
-    )
-    subprocess.run([str(build_tools / "apksigner"), "verify", "--verbose", str(apk)], check=True)
-    subprocess.run([str(build_tools / "zipalign"), "-c", "-P", "16", "4", str(apk)], check=True)
-
     props = dict(line.split("=", 1) for line in (client / "version.properties").read_text().splitlines() if "=" in line)
-    # Read the packaged values too: metadata must describe the APK, not merely
-    # the inputs to Gradle.
-    badging = subprocess.check_output([str(build_tools / "aapt"), "dump", "badging", str(apk)], text=True)
-    for field, value in (("versionCode", props["VERSION_CODE"]), ("versionName", props["VERSION_NAME"])):
-        if f"{field}='{value}'" not in badging.splitlines()[0]:
-            raise ValueError(f"APK {field} does not match version.properties")
-    if "sdkVersion:'36'" not in badging.splitlines():
-        raise ValueError("Expected the Android 16 (API 36) APK")
-    manifest = subprocess.check_output([str(build_tools / "aapt"), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True)
-    if not re.search(r"android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x0\b", manifest):
-        raise ValueError("APK must disable native library extraction")
-
+    native_libraries = check_layout(apk, build_tools(), int(props["VERSION_CODE"]), props["VERSION_NAME"])
     metadata = {
         "version_code": int(props["VERSION_CODE"]),
         "version_name": props["VERSION_NAME"],
         "core_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "android_client_commit": subprocess.check_output(["git", "-C", str(client), "rev-parse", "HEAD"], text=True).strip(),
         "min_sdk": 36,
+        "guard_api": 2,
+        "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
         "native_libraries": native_libraries,
     }
     metadata.update(json.loads(Path("release/udpflow.json").read_text()))

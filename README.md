@@ -18,9 +18,15 @@ or failed test stops publication and reports the reason in Actions; the existing
 public release remains available. Core, race, Android unit, and signed APK checks
 must all pass before the tested commit and prerelease are published.
 
-Already published versions skip scheduled/manual builds. Use `force_build` for a
-verification build without replacing the published APK. Pushing a reviewed fork
-revision continues to use the pinned source and the normal release gates.
+Pull requests check release logic, patch application and protected routing.
+Each new testing revision builds one ARM64 APK on GitHub Actions. A separate
+job verifies and signs that same artifact. Pushes and update checks skip
+packaging an already published version. The manual `force_build` option
+runs a verification build without replacing the published APK.
+
+[App routing protection](.github/ANDROID_EGRESS.md) is optional. Existing
+protection selections are kept locally. Users of the Guard API 2 preview
+can upgrade through the beta channel without uninstalling the app.
 
 Install the first udpflow release manually; subsequent releases are checked
 from this repository when the app starts. Previously disabled update checks
