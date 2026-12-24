@@ -64,7 +64,7 @@ require (
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db
 	github.com/sagernet/sing-snell v0.0.0-20261222102955-6be4ed9421fb
 	github.com/sagernet/sing-sstp v0.0.0-20261222094048-e0309992b8c5
-	github.com/sagernet/sing-tailscale v0.0.0-20261223011113-90dd15ba6454
+	github.com/sagernet/sing-tailscale v0.0.0-20261224083223-aa4777dd2074
 	github.com/sagernet/sing-tun v0.9.7-0.20261222125858-302c4921e72c
 	github.com/sagernet/sing-usbip v0.0.0-20261221003954-546702904739
 	github.com/sagernet/sing-vmess v0.2.9-0.20261223024356-cfd88b812f47
@@ -172,7 +172,7 @@ require (
 	github.com/sagernet/cronet-go/lib/windows_amd64 v0.0.0-20261219120536-6931229edef8 // indirect
 	github.com/sagernet/cronet-go/lib/windows_arm64 v0.0.0-20261219120536-6931229edef8 // indirect
 	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1 // indirect
-	github.com/sagernet/sing-ffi v0.1.0-beta.5 // indirect
+	github.com/sagernet/sing-ffi v0.1.0-beta.6 // indirect
 	github.com/smallstep/pkcs7 v0.1.1 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/tjfoc/gmsm v1.4.1 // indirect
