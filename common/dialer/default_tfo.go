@@ -27,7 +27,7 @@ func (d *DefaultDialer) dialTFOInterface(ctx context.Context, network string, ad
 	} else if address.IsDomain() {
 		return nil, E.New("domain not resolved")
 	}
-	interfaces, _ := selectInterfaces(d.networkManager, C.NetworkStrategyDefault, nil, nil)
+	interfaces, _, defaultInterface := selectInterfaces(d.networkManager, C.NetworkStrategyDefault, nil, nil)
 	if len(interfaces) == 0 {
 		return nil, E.New("no available network interface")
 	} else if len(interfaces) != 1 {
@@ -45,7 +45,6 @@ func (d *DefaultDialer) dialTFOInterface(ctx context.Context, network string, ad
 	}
 	tcpDialer := d.dialer
 	iif := interfaces[0]
-	defaultInterface := d.networkManager.InterfaceMonitor().DefaultInterface()
 	if defaultInterface == nil || iif.Index != defaultInterface.Index {
 		tcpDialer.Control = control.Append(tcpDialer.Control, control.BindToInterface(nil, iif.Name, iif.Index))
 	}

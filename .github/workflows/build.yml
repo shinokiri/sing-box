@@ -76,7 +76,7 @@ jobs:
       - name: Check network binding, URLTest, QUIC and TUN before merge
         run: |
           go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s \
-            -run '^Test(PlatformNetwork(BindingFailure|OpenUDP)|URLTest|QUIC|GoEngineDefersRouting|SharedReceiveTransmitStore)' \
+            -v -run '^Test(PlatformNetwork(BindingFailure|OpenUDP)|PlatformTFONetwork(Availability|ChangesBeforeWrite)|URLTest|QUIC|GoEngineDefersRouting|SharedReceiveTransmitStore)' \
             ./common/dialer ./protocol/group ./transport/v2rayquic github.com/sagernet/sing-tun
 
   build:
