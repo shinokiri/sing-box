@@ -57,10 +57,12 @@ type tfoNetworkManager struct {
 func (m *tfoNetworkManager) InterfaceFinder() control.InterfaceFinder {
 	return control.NewDefaultInterfaceFinder()
 }
-func (m *tfoNetworkManager) AutoDetectInterface() bool                { return true }
-func (m *tfoNetworkManager) DefaultOptions() adapter.NetworkOptions   { return m.defaults }
-func (m *tfoNetworkManager) ProtectFunc() control.Func                { return m.protect }
-func (m *tfoNetworkManager) AutoDetectInterfaceFunc() control.Func    { return m.protect }
+func (m *tfoNetworkManager) AutoDetectInterface() bool              { return true }
+func (m *tfoNetworkManager) DefaultOptions() adapter.NetworkOptions { return m.defaults }
+func (m *tfoNetworkManager) ProtectFunc() control.Func              { return m.protect }
+func (m *tfoNetworkManager) AutoDetectInterfaceFunc(**control.Interface) control.Func {
+	return m.protect
+}
 func (m *tfoNetworkManager) AutoRedirectOutputMarkFunc() control.Func { return nil }
 func (m *tfoNetworkManager) AutoRedirectOutputMark() uint32           { return 0 }
 func (m *tfoNetworkManager) InterfaceMonitor() tun.DefaultInterfaceMonitor {

@@ -3,6 +3,7 @@
 package dialer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -122,8 +123,49 @@ func TestPlatformTFONetworkRequiresBindingIdentity(t *testing.T) {
 	}
 }
 
+func openTestUDP(ctx context.Context, d *DefaultDialer) (*control.Interface, error) {
+	return d.OpenUDP(ctx, "udp4", func(_ netip.Addr, socketControl control.Func) error {
+		listener := net.ListenConfig{Control: socketControl}
+		conn, err := listener.ListenPacket(ctx, "udp4", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		return conn.Close()
+	})
+}
+
+func TestPlatformNetworkOpenUDP(t *testing.T) {
+	for _, handle := range []uint64{0, 101} {
+		t.Run(fmt.Sprintf("handle=%d", handle), func(t *testing.T) {
+			var protects int
+			ctx := tfoContext(t, adapter.NetworkOptions{}, func(string, string, syscall.RawConn) error {
+				protects++
+				return nil
+			})
+			manager := service.FromContext[adapter.NetworkManager](ctx).(*tfoNetworkManager)
+			manager.interfaces[0].NetworkHandle = handle
+			d, err := newNetworkTFODialer(ctx, option.DialerOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bound uint64
+			d.bindNetwork = func(_ uintptr, h uint64) error {
+				if h == 0 || bound != 0 {
+					return fmt.Errorf("unexpected bind %d after %d", h, bound)
+				}
+				bound = h
+				return nil
+			}
+			selected, err := openTestUDP(ctx, d)
+			if err != nil || selected == nil || selected.Index != manager.loopback.Index || bound != handle || protects != 1 {
+				t.Fatalf("selected=%v bound=%d protects=%d err=%v", selected, bound, protects, err)
+			}
+		})
+	}
+}
+
 func TestPlatformNetworkBindingFailureIsNotRetriedUnbound(t *testing.T) {
-	for _, mode := range []string{"tcp", "tfo", "udp", "packet", "icmp"} {
+	for _, mode := range []string{"tcp", "tfo", "udp", "packet", "open-udp", "icmp"} {
 		t.Run(mode, func(t *testing.T) {
 			var protects, bindings atomic.Int32
 			ctx := tfoContext(t, adapter.NetworkOptions{}, func(string, string, syscall.RawConn) error { protects.Add(1); return nil })
@@ -142,6 +184,12 @@ func TestPlatformNetworkBindingFailureIsNotRetriedUnbound(t *testing.T) {
 				conn, err = d.ListenPacket(ctx, destination)
 				if conn != nil {
 					conn.Close()
+				}
+			case "open-udp":
+				var selected *control.Interface
+				selected, err = openTestUDP(ctx, d)
+				if selected != nil {
+					t.Fatalf("failed bind reported interface %v", selected)
 				}
 			case "icmp":
 				listener := net.ListenConfig{Control: d.ICMPControl()}

@@ -39,11 +39,11 @@ func TestNetworkTFOEventPublication(t *testing.T) {
 	}}
 	manager := &NetworkManager{
 		logger:            logger.NOP(),
-		interfaceFinder:   control.NewDefaultInterfaceFinder(),
 		interfaceMonitor:  monitor,
 		platformInterface: platform,
 		networkTFOPolicy:  true,
 	}
+	manager.interfaceFinder = control.NewInterfaceFinder(manager.platformInterfaces)
 	refresh := func() {
 		t.Helper()
 		if err := manager.UpdateInterfaces(); err != nil {
