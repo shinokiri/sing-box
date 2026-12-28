@@ -24,7 +24,7 @@ func networkControl(bind networkBinder, handle uint64) control.Func {
 	}
 }
 
-func (d *DefaultDialer) interfaceControl(iif adapter.NetworkInterface, defaultInterface *control.Interface) control.Func {
+func (d *DefaultDialer) networkBindControl(iif adapter.NetworkInterface, defaultInterface *control.Interface) control.Func {
 	if d.bindNetwork != nil && iif.NetworkHandle != 0 {
 		return networkControl(d.bindNetwork, iif.NetworkHandle)
 	}
