@@ -1,5 +1,5 @@
 diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
-index 8bff3d3dcb2ef84c780369249855c8b774f6b105..4553456384510c8a40e2968312ee9079de7e9648 100644
+index 8bff3d3..4553456 100644
 --- a/app/proguard-rules.pro
 +++ b/app/proguard-rules.pro
 @@ -23,3 +23,6 @@
@@ -10,11 +10,11 @@ index 8bff3d3dcb2ef84c780369249855c8b774f6b105..4553456384510c8a40e2968312ee9079
 +# Preserve the pure verifier so signed releases can be tested directly on ART.
 +-keep class io.nekohasekai.sfa.update.ReleaseProof { *; }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
-index 2c89b4b79b525be6ef0cf17ab77d5f8aecb1a87f..bae2560134ea51ea0817342576f323e2f8119dd7 100644
+index 2c89b4b..bae2560 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/ApkDownloader.kt
 @@ -2,6 +2,7 @@ package io.nekohasekai.sfa.vendor
-
+ 
  import io.nekohasekai.libbox.newHTTPClient
  import io.nekohasekai.sfa.Application
 +import io.nekohasekai.sfa.database.Settings
@@ -24,20 +24,20 @@ index 2c89b4b79b525be6ef0cf17ab77d5f8aecb1a87f..bae2560134ea51ea0817342576f323e2
 @@ -20,6 +21,7 @@ class ApkDownloader : Closeable {
          cacheDir.mkdirs()
          val apkFile = File(cacheDir, "update.apk")
-
+ 
 +        Settings.cachedApkUrl = ""
          if (apkFile.exists()) apkFile.delete()
-
+ 
          checkNotNull(client.newRequest()).use { request ->
 @@ -37,7 +39,7 @@ class ApkDownloader : Closeable {
              throw Exception("Download failed: empty file")
          }
-
+ 
 -        UpdateState.saveApkPath(apkFile)
 +        UpdateState.saveApkPath(apkFile, url)
          apkFile
      }
-
+ 
 @@ -45,3 +47,6 @@ class ApkDownloader : Closeable {
          client.use { it.goClose() }
      }
@@ -46,12 +46,12 @@ index 2c89b4b79b525be6ef0cf17ab77d5f8aecb1a87f..bae2560134ea51ea0817342576f323e2
 +internal fun cachedApkForUrl(file: File?, cachedUrl: String, requestedUrl: String): File? =
 +    file?.takeIf { cachedUrl == requestedUrl && it.isFile && it.length() > 0 }
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
-index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295c9c5b2a2 100644
+index bc6107b..8aca518 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
 @@ -1,7 +1,6 @@
  package io.nekohasekai.sfa.vendor
-
+ 
 -import android.os.Build
 -import io.nekohasekai.libbox.compareSemver
 +import io.nekohasekai.sfa.update.ReleaseProof
@@ -59,7 +59,7 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295
  import io.nekohasekai.sfa.BuildConfig
  import io.nekohasekai.sfa.update.UpdateInfo
 @@ -14,7 +13,8 @@ import java.io.Closeable
-
+ 
  class GitHubUpdateChecker : Closeable {
      companion object {
 -        private const val RELEASES_URL = "https://api.github.com/repos/SagerNet/sing-box/releases"
@@ -67,11 +67,11 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295
 +        internal const val LATEST_RELEASE_URL = "https://api.github.com/repos/shinokiri/sing-box/releases/latest"
          private const val METADATA_FILENAME = "SFA-version-metadata.json"
      }
-
+ 
 @@ -25,14 +25,14 @@ class GitHubUpdateChecker : Closeable {
-
+ 
      private val json = Json { ignoreUnknownKeys = true }
-
+ 
 -    fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo? {
 -        val content = checkNotNull(client.newRequest()).use { request ->
 -            request.setURL(
@@ -124,12 +124,12 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295
 -            fileSize = apkAsset?.size ?: 0,
 -        )
 -    }
-
+ 
      private fun downloadMetadata(release: GitHubRelease): VersionMetadata? {
 -        val metadataAsset = release.assets.find { it.name == METADATA_FILENAME }
 +        val metadataAsset = release.assets.singleOrNull { it.name == METADATA_FILENAME && it.size in 1L..131072L }
              ?: return null
-
+ 
          val content = checkNotNull(client.newRequest()).use { request ->
 @@ -97,9 +68,7 @@ class GitHubUpdateChecker : Closeable {
          val prerelease: Boolean = false,
@@ -139,7 +139,7 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295
 -        val version: String get() = tagName.removePrefix("v")
 -    }
 +    )
-
+ 
      @Serializable
      data class GitHubAsset(
 @@ -111,5 +80,53 @@ class GitHubUpdateChecker : Closeable {
@@ -197,12 +197,12 @@ index bc6107bb3ecac0230546425f09a9b6f05eed15f7..8aca5186781e62bf4b324b2ab00f7295
 +    return selected
 +}
 diff --git a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
-index 059458d1745767f2a0795190265559f98206c054..a55f0d31ba498be6dd7cdbd1d521f6631de3312c 100644
+index 059458d..a55f0d3 100644
 --- a/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
 +++ b/app/src/github/java/io/nekohasekai/sfa/vendor/UpdateWorker.kt
 @@ -1,5 +1,7 @@
  package io.nekohasekai.sfa.vendor
-
+ 
 +import io.nekohasekai.sfa.Application
 +import io.nekohasekai.libbox.appEgressState
  import android.content.Context
@@ -217,11 +217,11 @@ index 059458d1745767f2a0795190265559f98206c054..a55f0d31ba498be6dd7cdbd1d521f663
  import io.nekohasekai.sfa.update.UpdateTrack
 -import io.nekohasekai.sfa.update.checkFDroidUpdate
  import java.util.concurrent.TimeUnit
-
+ 
  class UpdateWorker(private val appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 @@ -61,13 +61,8 @@ class UpdateWorker(private val appContext: Context, params: WorkerParameters) :
          Log.d(TAG, "Checking for updates...")
-
+ 
          return try {
 -            val updateInfo = when (UpdateSource.fromString(Settings.updateSource)) {
 -                UpdateSource.FDROID -> checkFDroidUpdate(appContext)
@@ -232,19 +232,19 @@ index 059458d1745767f2a0795190265559f98206c054..a55f0d31ba498be6dd7cdbd1d521f663
 -            }
 +            val track = UpdateTrack.fromString(Settings.updateTrack)
 +            val updateInfo = GitHubUpdateChecker().use { it.checkUpdate(track, Settings.githubToken) }
-
+ 
              if (updateInfo == null) {
                  Log.d(TAG, "No update available")
 @@ -77,12 +72,13 @@ class UpdateWorker(private val appContext: Context, params: WorkerParameters) :
              Log.d(TAG, "Update available: ${updateInfo.versionName}")
              UpdateState.setUpdate(updateInfo)
-
+ 
 -            if (Settings.silentInstallEnabled && ApkInstaller.canSilentInstall()) {
 +            Application.application.awaitLibboxInitialization()
 +            if (appEgressState() == "ordinary" && Settings.silentInstallEnabled && ApkInstaller.canSilentInstall()) {
                  Log.d(TAG, "Downloading update...")
                  val apkFile = ApkDownloader().use { it.download(updateInfo.downloadUrl) }
-
+ 
                  Log.d(TAG, "Installing update...")
 -                ApkInstaller.install(appContext, apkFile)
 +                ApkInstaller.install(appContext, apkFile, updateInfo, background = true)
@@ -252,13 +252,13 @@ index 059458d1745767f2a0795190265559f98206c054..a55f0d31ba498be6dd7cdbd1d521f663
              } else {
                  Log.d(TAG, "Silent install not available, update will be shown on next app launch")
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index f316048cfb65d01f91a5e0a03ea975aa40f4ff0b..23e1e25e6c38976db8fa0eabd3e51eea3bae5737 100644
+index f316048..23e1e25 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
 @@ -46,6 +46,10 @@
          android:theme="@style/AppTheme"
          tools:targetApi="31">
-
+ 
 +        <meta-data
 +            android:name="io.nekohasekai.sfa.APP_EGRESS_API"
 +            android:value="SFA-GUARD-2" />
@@ -267,7 +267,7 @@ index f316048cfb65d01f91a5e0a03ea975aa40f4ff0b..23e1e25e6c38976db8fa0eabd3e51eea
              android:name=".compose.MainActivity"
              android:exported="true"
 diff --git a/app/src/main/java/io/nekohasekai/sfa/Application.kt b/app/src/main/java/io/nekohasekai/sfa/Application.kt
-index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d63227b9c74f9 100644
+index 43ce3d3..d00ba24 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/Application.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/Application.kt
 @@ -27,8 +27,10 @@ import io.nekohasekai.sfa.utils.AppLanguage
@@ -286,12 +286,12 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d6322
      private var workingDir: File? = null
      private var setupCompleted = false
 +    private lateinit var libboxInitializer: LibboxInitializer
-
+ 
      override fun attachBaseContext(base: Context?) {
          super.attachBaseContext(base)
          application = this
      }
-
+ 
 +    @OptIn(DelicateCoroutinesApi::class)
      override fun onCreate() {
          super.onCreate()
@@ -299,7 +299,7 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d6322
 @@ -59,16 +63,19 @@ class Application : Application() {
          cacheDir.mkdirs()
          installWorkingDir()
-
+ 
 -        @Suppress("OPT_IN_USAGE")
 -        GlobalScope.launch(Dispatchers.IO) {
 +        libboxInitializer = LibboxInitializer(GlobalScope) {
@@ -325,7 +325,7 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d6322
 @@ -91,6 +98,8 @@ class Application : Application() {
          AppLanguage.applyCoreLocale(this, newConfig)
      }
-
+ 
 +    internal suspend fun awaitLibboxInitialization() = libboxInitializer.await()
 +
      private fun installWorkingDir(): File? {
@@ -338,9 +338,9 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d6322
 +        io.nekohasekai.libbox.initAppEgress()
          setupCompleted = true
      }
-
+ 
 @@ -116,6 +126,7 @@ class Application : Application() {
-
+ 
      private fun createSetupOptions(baseDir: File, workingDir: File, tempDir: File): SetupOptions = SetupOptions(
          basePath = baseDir.path,
 +        appEgressPath = File(noBackupFilesDir, "app-egress").absolutePath,
@@ -348,18 +348,18 @@ index 43ce3d30c246e4be1a18b71fbaad8dbdb13fd510..d00ba245207fd5a87e7e8a19b14d6322
          tempPath = tempDir.path,
          fixAndroidStack = Bugs.fixAndroidStack,
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
-index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedcc836e3ec 100644
+index 010f1ad..9db0ad4 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt
 @@ -1,5 +1,7 @@
  package io.nekohasekai.sfa.bg
-
+ 
 +import io.nekohasekai.sfa.update.EgressFiles
 +import io.nekohasekai.sfa.update.EgressWindow
  import android.app.NotificationChannel
  import android.app.NotificationManager
  import android.app.PendingIntent
-@@ -82,7 +84,12 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -82,7 +84,16 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      private val binder = ServiceBinder(status)
      private val notification = ServiceNotification(status, service)
      private val commandServerLock = Any()
@@ -369,10 +369,14 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedc
 +    fun liveEgressDigest(): String = synchronized(commandServerLock) {
 +        if (status.value == Status.Started) commandServer?.liveEgressDigest().orEmpty() else ""
 +    }
++    fun liveEgressSamples(digest: String, pkg: String, uid: Int, hosts: String): String = synchronized(commandServerLock) {
++        if (status.value == Status.Started) commandServer?.liveEgressSamples(digest, pkg, uid, hosts).orEmpty() else ""
++    }
++
      private val idleModeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
+ 
      @Volatile
-@@ -234,6 +241,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -234,6 +245,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
          lastProfileName = profile.name
          val server = commandServer ?: return
          try {
@@ -380,7 +384,7 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedc
              server.startOrReloadService(content, overrideOptions())
          } catch (e: Exception) {
              stopAndAlert(Alert.CreateService, e.message)
-@@ -305,6 +313,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -305,6 +317,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
              Settings.startedByUser = false
              Settings.dataStore.flush()
              withContext(Dispatchers.Main) {
@@ -388,15 +392,15 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedc
                  status.value = Status.Stopped
                  service.stopSelf()
              }
-@@ -342,6 +351,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -342,6 +355,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
      }
-
+ 
      private suspend fun stopAndAlert(type: Alert, message: String? = null) {
 +        Log.e(TAG, "service alert: $type: ${message.orEmpty()}")
          Settings.startedByUser = false
          Settings.dataStore.flush()
          val pfd = fileDescriptor
-@@ -360,6 +370,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -360,6 +374,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
              binder.broadcast { callback ->
                  callback.onServiceAlert(type.ordinal, message)
              }
@@ -404,10 +408,10 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedc
              status.value = Status.Stopped
              service.stopSelf()
          }
-@@ -387,16 +398,31 @@ class BoxService(private val service: Service, private val platformInterface: Pl
+@@ -387,16 +402,31 @@ class BoxService(private val service: Service, private val platformInterface: Pl
              receiverRegistered = true
          }
-
+ 
 -        GlobalScope.launch(Dispatchers.IO) {
 -            Settings.startedByUser = true
 +        GlobalScope.launch(Dispatchers.Main.immediate) {
@@ -443,12 +447,12 @@ index 010f1ade6f19aab7b11d6c2d585c3c613cd1efda..6ee4c3afa6297406e79921808474aedc
          return Service.START_NOT_STICKY
      }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
-index f687789a0cd61673b6b062f728ae8c3a36fb2375..3a48c6c08e54ace055bf4152259becf10b67f669 100644
+index 61aab67..f1dbacd 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
 @@ -134,13 +134,17 @@ interface PlatformInterfaceWrapper : PlatformInterface {
      }
-
+ 
      override fun getInterfaces(): List<LibboxNetworkInterface> {
 -        val networks = Application.connectivity.allNetworks
 +        val defaultNetwork = DefaultNetworkMonitor.defaultNetwork
@@ -474,24 +478,32 @@ index f687789a0cd61673b6b062f728ae8c3a36fb2375..3a48c6c08e54ace055bf4152259becf1
                      mtu = mtu,
                      name = name,
 diff --git a/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt b/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
-index d04c6ed00758c0ee09625404475f42bce03509f6..cb0e33b220102bb90df2bbf668998d04cf5d4f15 100644
+index d04c6ed..9685380 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt
-@@ -1,5 +1,9 @@
+@@ -1,5 +1,10 @@
  package io.nekohasekai.sfa.bg
-
+ 
 +import io.nekohasekai.sfa.update.EgressFiles
++import io.nekohasekai.sfa.update.EgressSampleProof
 +import io.nekohasekai.libbox.appEgressState
 +import java.io.FileDescriptor
 +import java.io.PrintWriter
  import android.content.Intent
  import android.content.pm.PackageManager.NameNotFoundException
  import android.net.IpPrefix
-@@ -38,6 +42,15 @@ class VPNService :
+@@ -38,6 +43,22 @@ class VPNService :
          return service.onBind()
      }
-
+ 
 +    override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
++        if (args.firstOrNull() == EgressSampleProof.COMMAND) {
++            val answer = runCatching {
++                EgressFiles.samples(this, args, service::liveEgressDigest, service::liveEgressSamples)
++            }.getOrDefault("")
++            if (answer.isNotEmpty()) writer.println(answer)
++            return
++        }
 +        if (args.size != 4 || args[0] !in setOf("sfa-check-v2", "sfa-hold-v2")) {
 +            super.dump(fd, writer, args)
 +            return
@@ -503,18 +515,18 @@ index d04c6ed00758c0ee09625404475f42bce03509f6..cb0e33b220102bb90df2bbf668998d04
      override fun onDestroy() {
          service.onDestroy()
      }
-@@ -69,7 +82,8 @@ class VPNService :
+@@ -69,7 +90,8 @@ class VPNService :
              builder.setMetered(false)
          }
-
+ 
 -        if (Settings.allowBypass) {
 +        EgressFiles.requireReady(this, true)
 +        if (Settings.allowBypass && appEgressState() == "ordinary") {
              builder.allowBypass()
          }
-
+ 
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt b/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
-index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665ea83b59f6 100644
+index 10494ea..e5e697d 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/model/Groups.kt
 @@ -14,6 +14,9 @@ data class Group(
@@ -525,7 +537,7 @@ index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665e
 +    val urlTestRunning: Boolean = false,
 +    val urlTestProgressSupported: Boolean = true,
  )
-
+ 
  @Immutable
 @@ -22,25 +25,37 @@ data class GroupItem(
      val type: String,
@@ -545,7 +557,7 @@ index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665e
 +        item.urlTestState,
      )
  }
-
+ 
 -fun List<OutboundGroup>.mergeGroups(previous: List<Group>): List<Group> {
 +fun List<OutboundGroup>.mergeGroups(
 +    previous: List<Group>,
@@ -555,7 +567,7 @@ index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665e
      val displayTypes = mutableMapOf<String, String>()
 -    fun displayType(type: String) = displayTypes.getOrPut(type) { proxyDisplayType(type) }
 +    fun displayType(type: String) = displayTypes.getOrPut(type) { displayName(type) }
-
+ 
      return map { group ->
          val existing = previousByTag[group.tag]
          val items = group.items.mapIndexed { index, item ->
@@ -580,7 +592,7 @@ index 10494eaafbb97c4a6f5dfe029bfae83c56bc88e3..e5e697dd82dba1493ee4b5fdcac7665e
      }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt b/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae5e9b628def9db4ae1539799aa2289aad025b99
+index 0000000..ae5e9b6
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/model/UrlTestProgress.kt
 @@ -0,0 +1,53 @@
@@ -638,7 +650,7 @@ index 0000000000000000000000000000000000000000..ae5e9b628def9db4ae1539799aa2289a
 +    }
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
-index ff945c774420d6a292315d14cf2e91af123d9405..95fb0344ccbe6428d5a0a0a3da6be972b3592c86 100644
+index ff945c7..95fb034 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/GroupsCard.kt
 @@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
@@ -657,12 +669,12 @@ index ff945c774420d6a292315d14cf2e91af123d9405..95fb0344ccbe6428d5a0a0a3da6be972
 +    val displayGroups = remember(uiState.groups, uiState.pendingTests) {
 +        displayUrlTestProgress(uiState.groups, uiState.pendingTests)
 +    }
-
+ 
      LazyColumnCompat(
          modifier =
 @@ -261,7 +266,7 @@ private fun GroupsCardContent(
              }
-
+ 
              else -> {
 -                uiState.groups.forEach { group ->
 +                displayGroups.forEach { group ->
@@ -725,7 +737,7 @@ index ff945c774420d6a292315d14cf2e91af123d9405..95fb0344ccbe6428d5a0a0a3da6be972
                          Icon(
                              Icons.Default.Speed,
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
-index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a547e1dcf09 100644
+index 779518f..9f1c31a 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt
 @@ -6,6 +6,8 @@ import io.nekohasekai.sfa.compose.base.BaseViewModel
@@ -744,7 +756,7 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
 +    val pendingTests: Map<String, Long> = emptyMap(),
      val showCloseConnectionsSnackbar: Boolean = false,
  )
-
+ 
 @@ -108,6 +111,8 @@ class GroupsViewModel(private val sharedCommandClient: CommandClient? = null) :
              updateState {
                  copy(
@@ -757,7 +769,7 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
 @@ -222,27 +227,26 @@ class GroupsViewModel(private val sharedCommandClient: CommandClient? = null) :
          }
      }
-
+ 
 -    fun urlTest(outboundTag: String) {
 -        viewModelScope.launch(Dispatchers.IO) {
 -            try {
@@ -768,7 +780,7 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
 -        }
 -    }
 +    fun urlTest(outboundTag: String) = urlTestGroup(outboundTag)
-
+ 
      fun urlTestGroup(groupTag: String) {
 -        updateState { copy(testingGroups = testingGroups + groupTag) }
 -        viewModelScope.launch(Dispatchers.IO) {
@@ -807,13 +819,13 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
              }
 @@ -266,7 +272,7 @@ class GroupsViewModel(private val sharedCommandClient: CommandClient? = null) :
      }
-
+ 
      override fun updateGroups(newGroups: MutableList<OutboundGroup>) {
 -        viewModelScope.launch(Dispatchers.Default) {
 +        viewModelScope.launch {
              val currentGroups = uiState.value.groups
              val mergedGroups = newGroups.mergeGroups(currentGroups)
-
+ 
 @@ -278,7 +284,8 @@ class GroupsViewModel(private val sharedCommandClient: CommandClient? = null) :
                          expandedGroups
                      }
@@ -826,7 +838,7 @@ index 779518f9df31d4a9a41166ff7ffa90decc8adcb1..9f1c31af0270c6fd846fd9d845154a54
                      )
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f05a7a0656c2fd4fe7a1cfc756395e51170f4d8
+index 0000000..8f05a7a
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppEgressSettings.kt
 @@ -0,0 +1,267 @@
@@ -1098,7 +1110,7 @@ index 0000000000000000000000000000000000000000..8f05a7a0656c2fd4fe7a1cfc756395e5
 +    }
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
-index 3b0df0671f426963958d83ab3239a841e84f80b9..59115fa1ee1fb301c52f1d5817d2e637c1cd297c 100644
+index 3b0df06..59115fa 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/AppSettingsScreen.kt
 @@ -468,6 +468,7 @@ fun AppSettingsScreen(
@@ -1119,7 +1131,7 @@ index 3b0df0671f426963958d83ab3239a841e84f80b9..59115fa1ee1fb301c52f1d5817d2e637
                      run {
                          var count = 0
 diff --git a/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt b/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
-index 836d0e551c68769f40a54b87280e9ab0502157b6..1b9abaee3cc4ed5b58b481f65de19cfc95d52290 100644
+index 836d0e5..1b9abae 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/constant/SettingsKey.kt
 @@ -64,5 +64,6 @@ object SettingsKey {
@@ -1130,12 +1142,12 @@ index 836d0e551c68769f40a54b87280e9ab0502157b6..1b9abaee3cc4ed5b58b481f65de19cfc
      const val LAST_SHOWN_UPDATE_VERSION = "last_shown_update_version"
  }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
-index 17cf01fb64e365066e52d4006571aca960774236..b562402b48e82b267d1d9eff1ef7a206f6c8ff38 100644
+index 17cf01f..b562402 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt
 @@ -43,8 +43,8 @@ object Settings {
      var startedByUser by dataStore.boolean(SettingsKey.STARTED_BY_USER)
-
+ 
      var updateSource by dataStore.string(SettingsKey.UPDATE_SOURCE) { "github" }
 -    var checkUpdateEnabled by dataStore.boolean(SettingsKey.CHECK_UPDATE_ENABLED) { false }
 -    var updateCheckPrompted by dataStore.boolean(SettingsKey.UPDATE_CHECK_PROMPTED) { false }
@@ -1145,16 +1157,16 @@ index 17cf01fb64e365066e52d4006571aca960774236..b562402b48e82b267d1d9eff1ef7a206
          val versionName = BuildConfig.VERSION_NAME.lowercase()
          if (versionName.contains("-alpha") ||
 @@ -143,6 +143,7 @@ object Settings {
-
+ 
      var cachedUpdateInfo by dataStore.string(SettingsKey.CACHED_UPDATE_INFO) { "" }
      var cachedApkPath by dataStore.string(SettingsKey.CACHED_APK_PATH) { "" }
 +    var cachedApkUrl by dataStore.string(SettingsKey.CACHED_APK_URL) { "" }
      var lastShownUpdateVersion by dataStore.int(SettingsKey.LAST_SHOWN_UPDATE_VERSION) { 0 }
-
+ 
      fun serviceClass(): Class<*> = when (serviceMode) {
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt b/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6311da05323c82d64d2f1afe5ef4623ad2c367f
+index 0000000..e6311da
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/AppSelection.kt
 @@ -0,0 +1,97 @@
@@ -1257,10 +1269,10 @@ index 0000000000000000000000000000000000000000..e6311da05323c82d64d2f1afe5ef4623
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt b/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..25d7c079e025578ac7004f1659f7e4c6d5f277ae
+index 0000000..a3e3295
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/EgressFiles.kt
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,134 @@
 +package io.nekohasekai.sfa.update
 +
 +import android.content.Context
@@ -1317,6 +1329,24 @@ index 0000000000000000000000000000000000000000..25d7c079e025578ac7004f1659f7e4c6
 +        if (context.packageManager.getApplicationInfo(args[2], PackageManager.MATCH_DISABLED_COMPONENTS).uid != uid) return ""
 +        if (!EgressWindow.INSTANCE.prove(SystemClock.elapsedRealtime(), args[0] == "sfa-hold-v2")) return ""
 +        return if (appEgressState() == live && running() == live) answer else ""
++    }
++
++    // A sample never starts the service, issues a lookup or requests a hold.
++    fun samples(
++        context: Context,
++        args: Array<out String>,
++        running: () -> String,
++        query: (String, String, Int, String) -> String,
++    ): String {
++        if (!EgressSampleProof.valid(args)) return ""
++        val uid = args[3].toIntOrNull() ?: return ""
++        val checkArgs = arrayOf("sfa-check-v2", args[1], args[2], args[3])
++        val current = running()
++        val expected = ReleaseProof.answer(args[1], BuildConfig.VERSION_CODE, uid, current, appEgressState())
++        if (expected.isEmpty() || proof(context, checkArgs, running) != expected) return ""
++        val result = query(current, args[2], uid, args[4])
++        if (result.isEmpty() || proof(context, checkArgs, running) != expected) return ""
++        return EgressSampleProof.answer(args, BuildConfig.VERSION_CODE, current, result)
 +    }
 +
 +    @Suppress("DEPRECATION")
@@ -1377,9 +1407,58 @@ index 0000000000000000000000000000000000000000..25d7c079e025578ac7004f1659f7e4c6
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/io/nekohasekai/sfa/update/EgressSampleProof.java b/app/src/main/java/io/nekohasekai/sfa/update/EgressSampleProof.java
+new file mode 100644
+index 0000000..d42bbfd
+--- /dev/null
++++ b/app/src/main/java/io/nekohasekai/sfa/update/EgressSampleProof.java
+@@ -0,0 +1,43 @@
++package io.nekohasekai.sfa.update;
++
++import java.nio.charset.StandardCharsets;
++import java.security.MessageDigest;
++import java.security.NoSuchAlgorithmException;
++
++/** Bound a diagnostic reply to the exact query. No names or credentials in the reply. */
++public final class EgressSampleProof {
++    public static final String COMMAND = "sfa-samples-v1";
++    private EgressSampleProof() {}
++
++    public static boolean valid(String[] args) {
++        if (args == null || args.length != 5 || !COMMAND.equals(args[0])) return false;
++        for (String arg : args) if (arg == null || arg.isEmpty()) return false;
++        if (!args[1].matches("[0-9a-f]{32}") || args[2].length() > 255 ||
++                !args[2].matches("[a-zA-Z][a-zA-Z0-9_.]+") ||
++                !args[3].matches("[1-9][0-9]{4,8}") || args[4].length() > 4096) return false;
++        String[] hosts = args[4].split(",", -1);
++        if (hosts.length > 32) return false;
++        for (String host : hosts) {
++            if (host.length() < 3 || host.length() > 253 || !host.contains(".") ||
++                    host.matches("[0-9.]+")) return false;
++            for (String label : host.split("\\.", -1)) {
++                if (label.isEmpty() || label.length() > 63 || label.startsWith("-") ||
++                        label.endsWith("-") || !label.matches("[a-z0-9-]+")) return false;
++            }
++        }
++        return true;
++    }
++
++    public static String answer(String[] args, int code, String live, String codes) {
++        if (!valid(args) || code <= 0 || live == null || !live.matches("[0-9a-f]{64}") ||
++                codes == null || codes.length() != 9 * args[4].split(",").length ||
++                !codes.matches("[XDFPRO?]+")) return "";
++        try {
++            byte[] query = (args[2] + "\n" + args[4]).getBytes(StandardCharsets.UTF_8);
++            String binding = ReleaseProof.hex(MessageDigest.getInstance("SHA-256").digest(query));
++            return "SFA-SAMPLES-1 " + args[1] + " " + code + " " + args[3] + " " + live + " " + binding + " " + codes;
++        } catch (NoSuchAlgorithmException unavailable) {
++            return "";
++        }
++    }
++}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java b/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d203709ccdcc23bc394c47265a6ad799d388ad1e
+index 0000000..d203709
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/EgressWindow.java
 @@ -0,0 +1,70 @@
@@ -1455,7 +1534,7 @@ index 0000000000000000000000000000000000000000..d203709ccdcc23bc394c47265a6ad799
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java b/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..43608f3e0bb026f824150cd1f28ff0b9a0090b66
+index 0000000..43608f3
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/ReleaseProof.java
 @@ -0,0 +1,28 @@
@@ -1488,7 +1567,7 @@ index 0000000000000000000000000000000000000000..43608f3e0bb026f824150cd1f28ff0b9
 +    }
 +}
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt b/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
-index 6e3fc4972e32bbc73cc4d55916fc7f2b24e05474..699e19aa630ab54de0cd988cafae79da79dd5eea 100644
+index 6e3fc49..699e19a 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/UpdateInfo.kt
 @@ -13,6 +13,8 @@ data class UpdateInfo(
@@ -1499,14 +1578,14 @@ index 6e3fc4972e32bbc73cc4d55916fc7f2b24e05474..699e19aa630ab54de0cd988cafae79da
 +    val guardApi: Int = 0,
  ) {
      fun toJson(): String = Json.encodeToString(this)
-
+ 
 diff --git a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
-index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..546733d067703d22dd56a413893078c5bb97b72c 100644
+index 19ba94e..546733d 100644
 --- a/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
 +++ b/app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt
 @@ -57,7 +57,7 @@ object UpdateState {
          if (json.isBlank()) return
-
+ 
          val info = UpdateInfo.fromJson(json) ?: return
 -        if (info.versionCode <= BuildConfig.VERSION_CODE) {
 +        if (!ReleaseProof.upgrade(info.guardApi, info.versionCode, info.versionName, info.apkSha256, BuildConfig.VERSION_CODE)) {
@@ -1516,14 +1595,14 @@ index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..546733d067703d22dd56a413893078c5
 @@ -80,14 +80,16 @@ object UpdateState {
          Settings.cachedUpdateInfo = info?.toJson() ?: ""
      }
-
+ 
 -    fun saveApkPath(file: File) {
 +    fun saveApkPath(file: File, url: String) {
          Settings.cachedApkPath = file.absolutePath
 +        Settings.cachedApkUrl = url
          cachedApkFile.value = file
      }
-
+ 
      private fun clearCache() {
          Settings.cachedUpdateInfo = ""
          Settings.cachedApkPath = ""
@@ -1533,7 +1612,7 @@ index 19ba94ef0d5c292d6f8e1fcd8a55d28bccd120c0..546733d067703d22dd56a413893078c5
  }
 diff --git a/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt b/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b78183e9e7eaa4226c6a52c1794fbf3900fc535
+index 0000000..4b78183
 --- /dev/null
 +++ b/app/src/main/java/io/nekohasekai/sfa/utils/LibboxInitializer.kt
 @@ -0,0 +1,16 @@
@@ -1555,7 +1634,7 @@ index 0000000000000000000000000000000000000000..4b78183e9e7eaa4226c6a52c1794fbf3
 +}
 diff --git a/app/src/main/res/values-zh-rCN/app_egress.xml b/app/src/main/res/values-zh-rCN/app_egress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..8507580bf04429bfd6ebe8dce660773eb2e05c85
+index 0000000..8507580
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rCN/app_egress.xml
 @@ -0,0 +1,30 @@
@@ -1591,7 +1670,7 @@ index 0000000000000000000000000000000000000000..8507580bf04429bfd6ebe8dce660773e
 +</resources>
 diff --git a/app/src/main/res/values-zh-rCN/url_test_progress.xml b/app/src/main/res/values-zh-rCN/url_test_progress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6a69d2d91ab1ddf01b0805c573c2de42c2b1b26
+index 0000000..a6a69d2
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rCN/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -1604,7 +1683,7 @@ index 0000000000000000000000000000000000000000..a6a69d2d91ab1ddf01b0805c573c2de4
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/app_egress.xml b/app/src/main/res/values-zh-rTW/app_egress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..1057332e23eb05c139b7955319d7957c1045e270
+index 0000000..1057332
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rTW/app_egress.xml
 @@ -0,0 +1,30 @@
@@ -1640,7 +1719,7 @@ index 0000000000000000000000000000000000000000..1057332e23eb05c139b7955319d7957c
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/url_test_progress.xml b/app/src/main/res/values-zh-rTW/url_test_progress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..da2dc6148d9ee803c81c054d75eabfa03648545e
+index 0000000..da2dc61
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rTW/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -1653,7 +1732,7 @@ index 0000000000000000000000000000000000000000..da2dc6148d9ee803c81c054d75eabfa0
 +</resources>
 diff --git a/app/src/main/res/values/app_egress.xml b/app/src/main/res/values/app_egress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..4951bd0ce999b2a9152ca29205bfeae80fc31b51
+index 0000000..4951bd0
 --- /dev/null
 +++ b/app/src/main/res/values/app_egress.xml
 @@ -0,0 +1,30 @@
@@ -1689,7 +1768,7 @@ index 0000000000000000000000000000000000000000..4951bd0ce999b2a9152ca29205bfeae8
 +</resources>
 diff --git a/app/src/main/res/values/url_test_progress.xml b/app/src/main/res/values/url_test_progress.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..c08ad1bd40d05a726e6b5563fff3510a413c1537
+index 0000000..c08ad1b
 --- /dev/null
 +++ b/app/src/main/res/values/url_test_progress.xml
 @@ -0,0 +1,7 @@
@@ -1701,12 +1780,12 @@ index 0000000000000000000000000000000000000000..c08ad1bd40d05a726e6b5563fff3510a
 +    <string name="url_test_canceled">Canceled</string>
 +</resources>
 diff --git a/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt b/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
-index f4093e33100c4c64ef420638bf550427a5772a3e..6f5c15562eee2c4cbeb58165378365964382df1f 100644
+index f4093e3..6f5c155 100644
 --- a/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
 +++ b/app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
 @@ -1,5 +1,13 @@
  package io.nekohasekai.sfa.vendor
-
+ 
 +import android.os.SystemClock
 +import io.nekohasekai.libbox.appEgressState
 +import io.nekohasekai.sfa.R
@@ -1720,7 +1799,7 @@ index f4093e33100c4c64ef420638bf550427a5772a3e..6f5c15562eee2c4cbeb5816537836596
  import io.nekohasekai.sfa.bg.BoxService
 @@ -19,17 +27,18 @@ enum class InstallMethod {
  object ApkInstaller {
-
+ 
      private suspend fun stopServiceIfRunning() {
 -        val commandSocket = File(Application.application.filesDir, "command.sock")
 -        if (!commandSocket.exists()) {
@@ -1738,12 +1817,12 @@ index f4093e33100c4c64ef420638bf550427a5772a3e..6f5c15562eee2c4cbeb5816537836596
          }
 +        error(Application.application.getString(R.string.egress_in_use))
      }
-
+ 
      fun getConfiguredMethod(): InstallMethod {
 @@ -45,12 +54,35 @@ object ApkInstaller {
          }
      }
-
+ 
 -    suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod()) {
 -        stopServiceIfRunning()
 -        when (method) {
@@ -1781,14 +1860,14 @@ index f4093e33100c4c64ef420638bf550427a5772a3e..6f5c15562eee2c4cbeb5816537836596
 +            verified.delete()
          }
      }
-
+ 
 diff --git a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
-index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802506dcb88 100644
+index fa39ea9..7ab304e 100644
 --- a/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
 +++ b/app/src/other/java/io/nekohasekai/sfa/vendor/Vendor.kt
 @@ -1,12 +1,15 @@
  package io.nekohasekai.sfa.vendor
-
+ 
  import android.app.Activity
 -import android.content.Intent
 -import android.net.Uri
@@ -1810,7 +1889,7 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802
  import io.nekohasekai.sfa.update.UpdateState
  import io.nekohasekai.sfa.update.UpdateTrack
 -import io.nekohasekai.sfa.update.checkFDroidUpdate
-
+ 
  object Vendor : VendorInterface {
      private const val TAG = "Vendor"
 @@ -66,8 +68,14 @@ object Vendor : VendorInterface {
@@ -1831,12 +1910,12 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802
              .setNegativeButton(R.string.cancel, null)
              .show()
 @@ -97,15 +105,12 @@ object Vendor : VendorInterface {
-
+ 
      override val hasCustomUpdate = true
-
+ 
 -    override val updateSources = listOf(UpdateSource.GITHUB, UpdateSource.FDROID)
 +    override val updateSources = listOf(UpdateSource.GITHUB)
-
+ 
 -    override fun checkUpdateAsync(): UpdateInfo? = when (UpdateSource.fromString(Settings.updateSource)) {
 -        UpdateSource.FDROID -> checkFDroidUpdate(Application.application)
 -        UpdateSource.GITHUB -> {
@@ -1850,10 +1929,10 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802
 +            checker.checkUpdate(track, Settings.githubToken)
          }
      }
-
+ 
 @@ -134,12 +139,9 @@ object Vendor : VendorInterface {
      }
-
+ 
      override suspend fun downloadAndInstall(context: android.content.Context, downloadUrl: String) {
 -        val cachedApk = UpdateState.cachedApkFile.value
 -        val apkFile = if (cachedApk != null && cachedApk.exists() && cachedApk.length() > 0) {
@@ -1869,12 +1948,12 @@ index fa39ea901fa03a878d1e39a141cf57a9a5862c67..7ab304e1fa326373d6235822645dd802
      }
  }
 diff --git a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
-index 8ef5e923a49462e25deff01e9b26de9d0f14f952..6a75c79bf2bd8c1b6734635bdc0500f7a869158d 100644
+index 8ef5e92..6a75c79 100644
 --- a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
 +++ b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
 @@ -1,5 +1,13 @@
  package io.nekohasekai.sfa.vendor
-
+ 
 +import android.os.SystemClock
 +import io.nekohasekai.libbox.appEgressState
 +import io.nekohasekai.sfa.R
@@ -1889,7 +1968,7 @@ index 8ef5e923a49462e25deff01e9b26de9d0f14f952..6a75c79bf2bd8c1b6734635bdc0500f7
 @@ -29,10 +37,34 @@ object ApkInstaller {
          }
      }
-
+ 
 -    suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod()) {
 -        when (method) {
 -            InstallMethod.ROOT -> RootInstaller.install(apkFile)
@@ -1924,14 +2003,14 @@ index 8ef5e923a49462e25deff01e9b26de9d0f14f952..6a75c79bf2bd8c1b6734635bdc0500f7
 +            verified.delete()
          }
      }
-
+ 
 diff --git a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
-index 0cae2ea7494bacc87e44d242aaa5b701e82c20fe..e588714b6569400db583f6e67a27f82c21b87d84 100644
+index 0cae2ea..e588714 100644
 --- a/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
 +++ b/app/src/otherLegacy/java/io/nekohasekai/sfa/vendor/Vendor.kt
 @@ -1,8 +1,12 @@
  package io.nekohasekai.sfa.vendor
-
+ 
  import android.app.Activity
 -import android.content.Intent
 -import android.net.Uri
@@ -1963,7 +2042,7 @@ index 0cae2ea7494bacc87e44d242aaa5b701e82c20fe..e588714b6569400db583f6e67a27f82c
              .show()
 @@ -115,12 +125,9 @@ object Vendor : VendorInterface {
      }
-
+ 
      override suspend fun downloadAndInstall(context: android.content.Context, downloadUrl: String) {
 -        val cachedApk = UpdateState.cachedApkFile.value
 -        val apkFile = if (cachedApk != null && cachedApk.exists() && cachedApk.length() > 0) {
