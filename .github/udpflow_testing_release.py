@@ -120,6 +120,8 @@ def publish():
         "应用路由保护仍为可选功能。未启用时沿用现有分流。已经使用 `1.15.0-beta.4-udpflow.2.preview` 的用户可从测试通道覆盖升级，保留原来的应用和中转选择。无需卸载或清除数据。\n\n"
         "如需启用，停止 VPN 后在应用设置中选择应用和允许的 Snell v6 中转，保存并重新连接。升级后请检查保护状态。选择只保存在本机。中转地址、端口或应用身份改变后，请重新选择。保护限于进入 VPN 的流量，缺少可用中转或解析器时会阻止受保护流量。\n\n"
         "## 各版本变更与验证记录\n\n"
+        "[beta.8](https://github.com/SagerNet/sing-box/releases/tag/v1.15.0-beta.8) 修复了自动重定向转发 TCP 连接超时、WireGuard 重新绑定后恢复失败等问题。启动时沿用上游的网络变化判断，同时保留 Android 网络绑定和 TCP Fast Open 策略。\n\n"
+        "本仓库保留了验证版的[只读分流核对接口](https://github.com/shinokiri/sing-box/blob/udpflow-testing/.github/ANDROID_EGRESS.md#read-only-route-samples)。本机诊断工具可为已选应用检查指定域名的 DNS 和 443 端口路由判定。核对不发起实际连接，也不会修改规则。应用路由保护仍使用 API 2。\n\n"
         "[beta.7](https://github.com/SagerNet/sing-box/releases/tag/v1.15.0-beta.7) 新增 NetBird 端点和 DNS 服务器。DNS 规则可用 `ip_match_ptr` 匹配反向查询中的 IP 地址。应用路由保护仍要求单一 TUN 入站且不含端点，含 NetBird 端点的配置不能同时启用该保护。\n\n"
         "适配上游的 UDP 接口选择、测速定时器、QUIC 拥塞控制和 Go TUN 收包逻辑。保留 Android 网络绑定、逐节点测速进度和建立连接时的取消处理。\n\n"
         "beta.5 支持用对象引用出站和端点，原有字符串写法仍然有效。现在可以在路由规则或选择器中指定 WireGuard 的 `peer` 或 Tailscale 的 `exit_node`。WireGuard 的 `allowed_ips` 已弃用，上游计划在 1.17.0 移除。\n\n"

@@ -21,6 +21,26 @@ Use **Turn off** after stopping the VPN to return to ordinary routing. This keep
 
 This feature covers traffic entering this VPN. It cannot prevent an app from reading Android interface metadata, sending data inside permitted requests or connecting while outside the VPN. A live result indicates that a usable route was constructed. It does not test Internet availability, determine the public address behind a relay or attest to a remote service. Use appropriate Android VPN restrictions to cover downtime.
 
+## Read-only route samples
+
+A local diagnostic tool with access to Android service dumps can ask the running VPN how its current rules would handle selected names. The optional app routing protection must be active for the requested package and UID. The diagnostic checks the package identity and live selection before and after evaluating the rules. It does not start a VPN, place an update hold, perform DNS lookups or connect to the supplied hosts.
+
+The service dump command `sfa-samples-v1` takes a fresh 32-character lowercase hex nonce, the package name, its decimal Android UID and a comma-separated list of up to 32 lowercase DNS names (4096 characters total). Invalid or stale requests return no sample. Treat a missing reply as inconclusive.
+
+Each `SFA-SAMPLES-1` reply includes the nonce, version code, UID, selection digest, a digest of the package name and host list, and nine decisions per host in request order. The first three cover DNS A, AAAA and HTTPS. The next three cover TCP port 443 by name, IPv4 with name, and IPv6 with name. The final three cover UDP port 443 in the same order.
+
+| Code | Decision |
+| --- | --- |
+| X | DNS name error (NXDOMAIN) |
+| D | Connection rejected |
+| F | FakeIP |
+| P | Protected DNS resolver |
+| R | Approved relay |
+| O | Other path |
+| ? | Unknown or unavailable |
+
+The results describe rule decisions for synthetic inputs. They cannot establish what data an app sent or whether a remote service is reachable.
+
 ## Release procedure
 
 The original Android signing identity and increasing version codes are sufficient. There are no additional approval keys, receipt assets or profile imports. An earlier client that expects a signed receipt needs a one-time manual APK update.

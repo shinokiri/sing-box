@@ -71,8 +71,8 @@ jobs:
       - name: Check the patched modules and protected routes
         run: |
           sh .github/check_local_patches.sh
-          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s ./common/appegress
-          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -run '^Test(App|NetworkTFO)' ./route
+          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s -v ./common/appegress
+          go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -v -run '^Test(App|NetworkTFO|SampleCodes)' ./route ./experimental/libbox
       - name: Check network binding, URLTest, QUIC and TUN before merge
         run: |
           go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s \
