@@ -78,6 +78,8 @@ jobs:
           go test -race -ldflags "-checklinkname=0" -tags with_quic,with_gvisor,with_app_egress -timeout=240s \
             -v -run '^Test(PlatformNetwork(BindingFailure|OpenUDP)|PlatformTFONetwork(Availability|ChangesBeforeWrite)|URLTest|QUIC|GoEngineDefersRouting|SharedReceiveTransmitStore)' \
             ./common/dialer ./protocol/group ./transport/v2rayquic github.com/sagernet/sing-tun
+      - name: Check UDP datagram boundaries and TCP backpressure against Linux
+        run: go test -exec sudo -tags with_gvisor -count=3 -timeout=180s -v -run '^TestGoKernel(PacketBuffer|FlowControl)$' github.com/sagernet/sing-tun
 
   build:
     name: Test and build unsigned ARM64

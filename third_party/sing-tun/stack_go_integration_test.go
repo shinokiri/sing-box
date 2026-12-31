@@ -662,6 +662,10 @@ func TestGoKernelFlowControl(t *testing.T) {
 						size := 4 << 20
 						if runtime.GOOS == "windows" && mode == "splice" {
 							size = 16 << 20
+						} else if runtime.GOOS == "linux" && mode == "splice" {
+							// A splice can fill the autotuned Go window as well as the
+							// upstream sockets before the stalled reader blocks the writer.
+							size += int(max(fixture.stack.profile.receiveMax, fixture.stack.profile.transmitMax))
 						}
 						kernelBackpressure(test, fixture, ipv6, mode, size)
 					})
