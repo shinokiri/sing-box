@@ -132,7 +132,7 @@ func TestGoKernelPacketBuffer(t *testing.T) {
 		t.Run(fmt.Sprintf("ipv6=%v", ipv6), func(addressTest *testing.T) {
 			client, conn, destination := fixture.packetPair(addressTest, ipv6)
 			for _, size := range []int{0, 1, 1473} {
-				for _, capacity := range []int{0, 1, 1024, 2048} {
+				for _, capacity := range []int{0, 1, 1024, 1472, 1473, 2048} {
 					addressTest.Run(fmt.Sprintf("size=%d/capacity=%d", size, capacity), func(packetTest *testing.T) {
 						payload := kernelPayload(size, uint32(size+71))
 						_, err := client.Write(payload)
@@ -145,17 +145,22 @@ func TestGoKernelPacketBuffer(t *testing.T) {
 						buffer.Reserve(32)
 						copy(buffer.Bytes(), prefix)
 						actualDestination, readErr := conn.ReadPacket(buffer)
-						if capacity == 0 {
+						expected := prefix
+						if size > capacity {
 							if !errors.Is(readErr, io.ErrShortBuffer) {
-								packetTest.Fatalf("full buffer: %v", readErr)
+								packetTest.Fatalf("oversized datagram: got %v, want io.ErrShortBuffer", readErr)
+							}
+							if !bytes.Equal(buffer.FreeBytes(), make([]byte, capacity)) {
+								packetTest.Fatal("oversized datagram modified the free space")
 							}
 						} else if readErr != nil {
 							packetTest.Fatal(readErr)
+						} else {
+							expected = append(prefix, payload...)
 						}
 						if actualDestination != destination {
 							packetTest.Fatalf("destination: %v, want %v", actualDestination, destination)
 						}
-						expected := append(prefix, payload[:min(size, capacity)]...)
 						if buffer.Start() != 16 {
 							packetTest.Fatalf("packet buffer start: %d: %x", buffer.Start(), buffer.Bytes())
 						}
