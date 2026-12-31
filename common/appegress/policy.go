@@ -16,7 +16,10 @@ import (
 	"github.com/sagernet/sing-box/option"
 )
 
-const dnsTag = "app-egress.dns"
+// ProtectedDNSTag is reserved for the protected resolver constructed in apply.
+const ProtectedDNSTag = "app-egress.dns"
+
+const dnsTag = ProtectedDNSTag
 
 var (
 	invalid     = errors.New("app egress: invalid local policy")

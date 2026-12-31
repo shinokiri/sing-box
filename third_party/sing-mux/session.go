@@ -130,12 +130,6 @@ func (w *yamuxWrapStream) Write(p []byte) (n int, err error) {
 	return n, wrapYAMuxError(err)
 }
 
-func (w *yamuxWrapStream) CloseWrite() error {
-	// yamux.Stream.Close() implements half-close semantics:
-	// sends FIN, state becomes streamLocalClose, can still read
-	return w.Stream.Close()
-}
-
 func (w *yamuxWrapStream) Upstream() any {
 	return w.Stream
 }

@@ -29,6 +29,36 @@ func (p *networkTFOTestPlatform) NetworkInterfaces() ([]adapter.NetworkInterface
 	return p.interfaces, nil
 }
 
+func TestNetworkTFOStartupWithoutReset(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		wifi := control.Interface{Name: "wifi", Index: 1, Flags: net.FlagUp}
+		manager := &NetworkManager{
+			logger:              logger.NOP(),
+			interfaceMonitor:    &networkTFOTestMonitor{current: &wifi},
+			networkTFOPolicy:    true,
+			initialInterface:    &wifi,
+			networkResetPending: pending,
+		}
+		manager.networkInterfaces.Store([]adapter.NetworkInterface{
+			{Interface: wifi, Type: C.InterfaceTypeWIFI, NetworkHandle: 101},
+		})
+		scope := adapter.NewScope(t.Context(), nil)
+		if err := manager.Start(adapter.StartStateStarted, scope); err != nil {
+			t.Fatal(err)
+		}
+		got := manager.NetworkTFOState().Select("", netip.Addr{})
+		if got.NetworkHandle != 101 || !got.Allowed {
+			t.Fatalf("pending=%v: missing initial Wi-Fi policy: %+v", pending, got)
+		}
+		if manager.networkResetPending || manager.interfaceUpdateCancel != nil {
+			t.Fatalf("pending=%v: unchanged startup interface triggered a reset", pending)
+		}
+		if err := scope.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestNetworkTFOEventPublication(t *testing.T) {
 	wifi := control.Interface{Name: "wifi", Index: 1, Flags: net.FlagUp}
 	cell := control.Interface{Name: "cellular", Index: 2, Flags: net.FlagUp}
